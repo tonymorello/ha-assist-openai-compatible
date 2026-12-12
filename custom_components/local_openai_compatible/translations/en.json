@@ -34,7 +34,7 @@
         "data_description": {
           "api_key": "The API key for this endpoint. Leave blank if it does not require authentication.",
           "base_url": "The base URL of the OpenAI-compatible API, including any version path, for example http://host:port/v1. The endpoint must implement the Responses API.",
-          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example:\nX-Traffic-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\nValues may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example X-Traffic-Id: my-value. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
           "name": "A label for this provider, for example LiteLLM. Defaults to the endpoint's host."
         },
         "description": "Connect to an OpenAI-compatible API. One entry per server or provider; you add endpoints for individual models afterwards. See the [setup notes]({instructions_url}) for what the endpoint has to support."
@@ -48,7 +48,7 @@
         "data_description": {
           "api_key": "The API key for this endpoint. Leave blank if it does not require authentication.",
           "base_url": "The base URL of the OpenAI-compatible API, including any version path, for example http://host:port/v1. The endpoint must implement the Responses API.",
-          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example:\nX-Traffic-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\nValues may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example X-Traffic-Id: my-value. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
         },
         "description": "Update the API base URL, API key, or headers for this entry."
       }
