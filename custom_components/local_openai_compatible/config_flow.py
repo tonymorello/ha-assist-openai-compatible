@@ -104,6 +104,7 @@ from .url_util import (
     title_from_base_url,
 )
 from .voice_list import async_fetch_voices
+from .yaml_util import YAMLError, dump_mapping, parse_mapping
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,12 +129,13 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Optional(CONF_NAME, default=""): str,
         vol.Required(CONF_BASE_URL): str,
         vol.Optional(CONF_API_KEY, default=""): str,
-        # Entry-level HTTP headers sent on every request. Values may be Jinja
-        # templates with conversation_id in scope; rendered per request.
-        # A local multiline text field, one "key=value" per line: registry
-        # labels are global objects shared with unrelated entities, which does
-        # not fit per-provider connection data. Stored as the same list of
-        # "key=value" strings the runtime parser reads.
+        # Entry-level HTTP headers sent on every request. A multiline YAML
+        # field: a key: value mapping is far easier to read and re-edit than
+        # one "key=value" per line, and it validates at submit time instead of
+        # at request time. Values may be Jinja templates with conversation_id
+        # in scope; rendered per request. Stored as the YAML text itself --
+        # registry labels are global objects, unfit for per-provider
+        # connection data, and the typed text is a readable record.
         vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
             TextSelectorConfig(multiline=True)
         ),
@@ -147,7 +149,7 @@ STEP_RECONFIGURE_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_BASE_URL): str,
         vol.Optional(CONF_API_KEY, default=""): str,
-        # Same local multiline field as the create step (see there).
+        # Same YAML field as the create step (see there).
         vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
             TextSelectorConfig(multiline=True)
         ),
@@ -155,25 +157,31 @@ STEP_RECONFIGURE_DATA_SCHEMA = vol.Schema(
 )
 
 
-def normalize_key_value_pairs(raw: Any) -> list[str]:
-    """Normalize multiline 'key=value' form input to the stored pair list.
+def validate_yaml_field(raw: Any) -> str | None:
+    """Form-error key when a YAML field is not a mapping, else None.
 
-    Shared by the custom-headers and request-parameters fields: the
-    multiline text field yields one string holding a "key=value" pair per
-    line; a list (older label-based config, tests) passes through. Blank
-    lines are dropped; items without "=" are kept and ignored at request
-    time by the runtime parser.
+    The same grammar the runtime reads (yaml_util.parse_mapping), so a typo
+    fails with an inline error instead of an opaque request failure later.
     """
+    try:
+        parse_mapping(raw)
+    except YAMLError:
+        return "invalid_yaml"
+    return None
+
+
+def yaml_field_text(raw: Any) -> str:
+    """Store the field's YAML text as typed; non-text shapes canonicalize."""
     if isinstance(raw, str):
-        lines = raw.splitlines()
-    elif isinstance(raw, list):
-        lines = [item for item in raw if isinstance(item, str)]
-    else:
-        return []
-    return [line.strip() for line in lines if line.strip()]
+        return raw.strip()
+    return dump_mapping(parse_mapping(raw))
 
 
-normalize_custom_headers = normalize_key_value_pairs
+def yaml_prefill(stored: Any) -> str:
+    """Editor text for stored field content (legacy pair lists render as YAML)."""
+    if isinstance(stored, str):
+        return stored
+    return dump_mapping(parse_mapping(stored))
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
@@ -194,7 +202,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Local OpenAI."""
 
     VERSION = 2
-    MINOR_VERSION = 9
+    MINOR_VERSION = 10
 
     @override
     async def async_step_user(
@@ -205,38 +213,41 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            # Store headers as the pair list the runtime reads, whatever the
-            # form submitted (multiline text, or a list from an older flow).
+            # Validate the YAML field up front: a malformed mapping re-shows
+            # the form with an inline error and never reaches the network.
             if CONF_CUSTOM_HEADERS in user_input:
-                user_input[CONF_CUSTOM_HEADERS] = normalize_custom_headers(
+                if error := validate_yaml_field(user_input[CONF_CUSTOM_HEADERS]):
+                    errors[CONF_CUSTOM_HEADERS] = error
+                user_input[CONF_CUSTOM_HEADERS] = yaml_field_text(
                     user_input[CONF_CUSTOM_HEADERS]
                 )
             # Deliberately no _async_abort_entries_match(): one entry per
             # provider-side key, or a second entry against the same server kept
             # for a different purpose, are legitimate setups. Duplicate entries
             # are the user's call to make.
-            try:
-                await validate_input(self.hass, user_input)
-            except CredentialsInBaseURL:
-                errors["base"] = "credentials_in_url"
-            except InvalidBaseURL:
-                errors["base"] = "invalid_base_url"
-            except openai.APIConnectionError:
-                errors["base"] = "cannot_connect"
-            except openai.AuthenticationError:
-                errors["base"] = "invalid_auth"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
+            if not errors:
+                try:
+                    await validate_input(self.hass, user_input)
+                except CredentialsInBaseURL:
+                    errors["base"] = "credentials_in_url"
+                except InvalidBaseURL:
+                    errors["base"] = "invalid_base_url"
+                except openai.APIConnectionError:
+                    errors["base"] = "cannot_connect"
+                except openai.AuthenticationError:
+                    errors["base"] = "invalid_auth"
+                except Exception:
+                    _LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
+            if not errors:
                 if self.source == SOURCE_REAUTH:
                     return self.async_update_reload_and_abort(
                         self._get_reauth_entry(), data_updates=user_input
                     )
                 name = (user_input.pop(CONF_NAME, "") or "").strip()
-                # "Off stores nothing": an empty header list is not persisted,
-                # so the entry only ever records headers that are actually set.
-                if not user_input.get(CONF_CUSTOM_HEADERS):
+                # "Off stores nothing": headers that parse to an empty mapping
+                # are not persisted, so the entry only records what is set.
+                if not parse_mapping(user_input.get(CONF_CUSTOM_HEADERS)):
                     user_input.pop(CONF_CUSTOM_HEADERS, None)
                 return self.async_create_entry(
                     title=name or title_from_base_url(user_input[CONF_BASE_URL]),
@@ -244,14 +255,8 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         # A failed submit re-renders the form with what was typed, not an
-        # empty shell: the normalized header list must go back into the
-        # multiline field as the text the user actually entered.
+        # empty shell: the field text goes back verbatim.
         suggested = user_input
-        if suggested is not None and suggested.get(CONF_CUSTOM_HEADERS):
-            suggested = {
-                **suggested,
-                CONF_CUSTOM_HEADERS: "\n".join(suggested[CONF_CUSTOM_HEADERS]),
-            }
 
         return self.async_show_form(
             step_id="user",
@@ -279,44 +284,49 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data_updates = dict(user_input)
             if CONF_CUSTOM_HEADERS in data_updates:
-                data_updates[CONF_CUSTOM_HEADERS] = normalize_custom_headers(
+                if error := validate_yaml_field(data_updates[CONF_CUSTOM_HEADERS]):
+                    errors[CONF_CUSTOM_HEADERS] = error
+                data_updates[CONF_CUSTOM_HEADERS] = yaml_field_text(
                     data_updates[CONF_CUSTOM_HEADERS]
                 )
             else:
                 # Field omitted == the user cleared the header field: the browser
                 # resubmits whatever the form displayed, and empty text arrives
-                # as an omitted field. Write [] so the partial update overwrites
-                # the stored list; leaving the key absent would preserve it.
-                # The runtime treats [] and absent identically (normalize -> empty).
-                data_updates[CONF_CUSTOM_HEADERS] = []
+                # as an omitted field. Write "" so the partial update overwrites
+                # the stored text; leaving the key absent would preserve it.
+                # The runtime treats "" and absent identically.
+                data_updates[CONF_CUSTOM_HEADERS] = ""
             # A blank api_key means "keep what's already there".
             if not data_updates.get(CONF_API_KEY):
                 data_updates.pop(CONF_API_KEY, None)
-            try:
-                data_updates[CONF_BASE_URL] = normalize_base_url(
-                    data_updates[CONF_BASE_URL]
-                )
-                # A blank key means "keep the stored one", so validation must
-                # use it: checking against the placeholder would report
-                # invalid_auth for any server that requires authentication,
-                # contradicting the field's own help text. Normalize in place
-                # first so the stored data keeps the validated URL.
-                validate_data = dict(data_updates)
-                if not validate_data.get(CONF_API_KEY):
-                    validate_data[CONF_API_KEY] = entry.data.get(CONF_API_KEY, "")
-                await validate_input(self.hass, validate_data)
-            except CredentialsInBaseURL:
-                errors["base"] = "credentials_in_url"
-            except InvalidBaseURL:
-                errors["base"] = "invalid_base_url"
-            except openai.APIConnectionError:
-                errors["base"] = "cannot_connect"
-            except openai.AuthenticationError:
-                errors["base"] = "invalid_auth"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
+            if not errors:
+                try:
+                    data_updates[CONF_BASE_URL] = normalize_base_url(
+                        data_updates[CONF_BASE_URL]
+                    )
+                    # A blank key means "keep the stored one", so validation must
+                    # use it: checking against the placeholder would report
+                    # invalid_auth for any server that requires authentication,
+                    # contradicting the field's own help text. Normalize in place
+                    # first so the stored data keeps the validated URL.
+                    validate_data = dict(data_updates)
+                    if not validate_data.get(CONF_API_KEY):
+                        validate_data[CONF_API_KEY] = entry.data.get(
+                            CONF_API_KEY, ""
+                        )
+                    await validate_input(self.hass, validate_data)
+                except CredentialsInBaseURL:
+                    errors["base"] = "credentials_in_url"
+                except InvalidBaseURL:
+                    errors["base"] = "invalid_base_url"
+                except openai.APIConnectionError:
+                    errors["base"] = "cannot_connect"
+                except openai.AuthenticationError:
+                    errors["base"] = "invalid_auth"
+                except Exception:
+                    _LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
+            if not errors:
                 return self.async_update_reload_and_abort(
                     entry,
                     data_updates=data_updates,
@@ -327,8 +337,8 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
         }
         if entry.data.get(CONF_CUSTOM_HEADERS):
-            # Prefill the multiline field from the stored pair list.
-            suggested[CONF_CUSTOM_HEADERS] = "\n".join(
+            # Prefill with the stored YAML text (legacy pair lists render as YAML).
+            suggested[CONF_CUSTOM_HEADERS] = yaml_prefill(
                 entry.data[CONF_CUSTOM_HEADERS]
             )
         if user_input is not None:
@@ -344,10 +354,10 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input.get(CONF_API_KEY) or suggested[CONF_API_KEY]
             )
             if CONF_CUSTOM_HEADERS in user_input:
-                # The stored shape is the pair list, the field wants text;
-                # normalize first so either shape re-renders correctly.
-                suggested[CONF_CUSTOM_HEADERS] = "\n".join(
-                    normalize_key_value_pairs(user_input[CONF_CUSTOM_HEADERS])
+                # Re-show what was typed; non-text shapes canonicalize so
+                # either shape re-renders correctly.
+                suggested[CONF_CUSTOM_HEADERS] = yaml_field_text(
+                    user_input[CONF_CUSTOM_HEADERS]
                 )
             else:
                 # HA strips empty text fields from the submit, and what the
@@ -594,11 +604,14 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                             )
                         },
                     ): TemplateSelector(),
-                    # Custom request parameters: a local multiline field, one
-                    # "key=value" per line, whose values are Jinja templates
-                    # rendered per request and merged into the body via
-                    # extra_body. Stored as pair strings in the profile only —
-                    # registry labels are global objects, unfit here.
+                    # Custom request parameters: a multiline YAML field — a
+                    # mapping (nested mappings allowed) is far easier to read
+                    # than pair lines, and typed YAML values (numbers, bools)
+                    # survive without template coercion. String values are
+                    # Jinja templates rendered per request and merged into
+                    # the body via extra_body. Stored as the YAML text in the
+                    # profile only — registry labels are global objects,
+                    # unfit here.
                     vol.Optional(
                         CONF_REQUEST_PARAMETERS,
                         default="",
@@ -665,12 +678,15 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 drop(CONF_CONTENT_INJECTION_METHOD)
                 drop(CONF_CONTEXT_INJECTION_TEMPLATE)
             # Drop unset features so a profile only records what it enables:
-            # empty request parameters, and toggles left off.
+            # empty request parameters, and toggles left off. A malformed
+            # mapping re-shows the form with an inline error.
             if CONF_REQUEST_PARAMETERS in user_input:
-                user_input[CONF_REQUEST_PARAMETERS] = normalize_key_value_pairs(
+                if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
+                    errors[CONF_REQUEST_PARAMETERS] = error
+                user_input[CONF_REQUEST_PARAMETERS] = yaml_field_text(
                     user_input[CONF_REQUEST_PARAMETERS]
                 )
-            if not user_input.get(CONF_REQUEST_PARAMETERS):
+            if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 drop(CONF_REQUEST_PARAMETERS)
             if not user_input.get(CONF_PASS_SESSION_ID):
                 drop(CONF_PASS_SESSION_ID)
@@ -698,10 +714,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             if not errors:
                 return await self.async_step_model()
 
-        # Prefill the multiline field from the stored pair list.
+        # Prefill with the stored YAML text (legacy pair lists render as YAML).
         suggested = dict(options)
         if suggested.get(CONF_REQUEST_PARAMETERS):
-            suggested[CONF_REQUEST_PARAMETERS] = "\n".join(
+            suggested[CONF_REQUEST_PARAMETERS] = yaml_prefill(
                 suggested[CONF_REQUEST_PARAMETERS]
             )
         return self.async_show_form(
@@ -1032,10 +1048,12 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
 
         if user_input is not None:
             if CONF_REQUEST_PARAMETERS in user_input:
-                user_input[CONF_REQUEST_PARAMETERS] = normalize_key_value_pairs(
+                if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
+                    errors[CONF_REQUEST_PARAMETERS] = error
+                user_input[CONF_REQUEST_PARAMETERS] = yaml_field_text(
                     user_input[CONF_REQUEST_PARAMETERS]
                 )
-            if not user_input.get(CONF_REQUEST_PARAMETERS):
+            if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 user_input.pop(CONF_REQUEST_PARAMETERS, None)
             # HA drops empty optional inputs from user_input, so clearing the
             # prompt would otherwise leave the previously stored value in place.
@@ -1066,10 +1084,10 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                     data=options,
                 )
 
-        # Prefill the multiline field from the stored pair list.
+        # Prefill with the stored YAML text (legacy pair lists render as YAML).
         suggested = dict(options)
         if suggested.get(CONF_REQUEST_PARAMETERS):
-            suggested[CONF_REQUEST_PARAMETERS] = "\n".join(
+            suggested[CONF_REQUEST_PARAMETERS] = yaml_prefill(
                 suggested[CONF_REQUEST_PARAMETERS]
             )
         return self.async_show_form(

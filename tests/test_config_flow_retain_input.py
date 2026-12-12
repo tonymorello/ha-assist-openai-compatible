@@ -65,17 +65,17 @@ async def test_main_reconfigure_error_keeps_typed_values(
             {
                 CONF_BASE_URL: typed_url,
                 CONF_API_KEY: "typed-key",
-                CONF_CUSTOM_HEADERS: "x-a=1\nx-b=2",
+                CONF_CUSTOM_HEADERS: "x-a: 1\nx-b: 2",
             },
         )
 
     assert flow["type"] is FlowResultType.FORM
     assert flow["errors"] == {"base": "invalid_auth"}
-    # The typed values, not the entry's stored ones (base_url differs, and
-    # the header field got normalized to a pair list mid-flow).
+    # The typed values, not the entry's stored ones (base_url differs; the
+    # YAML text round-trips verbatim).
     assert _suggested(flow, CONF_BASE_URL) == typed_url
     assert _suggested(flow, CONF_API_KEY) == "typed-key"
-    assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a=1\nx-b=2"
+    assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a: 1\nx-b: 2"
 
 
 async def test_main_reconfigure_cleared_headers_survive_error(
@@ -91,7 +91,7 @@ async def test_main_reconfigure_cleared_headers_survive_error(
     """
     hass.config_entries.async_update_entry(
         mock_config_entry,
-        data={**mock_config_entry.data, CONF_CUSTOM_HEADERS: ["x-a=1"]},
+        data={**mock_config_entry.data, CONF_CUSTOM_HEADERS: "x-a: b"},
     )
     flow = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -101,7 +101,7 @@ async def test_main_reconfigure_cleared_headers_survive_error(
         },
     )
     # First render prefills from the stored headers.
-    assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a=1"
+    assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a: b"
 
     with patch(
         "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
@@ -130,7 +130,7 @@ async def test_main_reconfigure_removes_cleared_headers(
     """Submitting without the headers field clears them from the entry."""
     hass.config_entries.async_update_entry(
         mock_config_entry,
-        data={**mock_config_entry.data, CONF_CUSTOM_HEADERS: ["x-a=1"]},
+        data={**mock_config_entry.data, CONF_CUSTOM_HEADERS: "x-a: b"},
     )
     flow = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -154,7 +154,7 @@ async def test_main_reconfigure_removes_cleared_headers(
     # The flow aborts with "updated_no_reload"; HA's reconfigure machinery
     # presents that to the UI as reconfigure_successful.
     assert flow["reason"] == "reconfigure_successful"
-    assert mock_config_entry.data.get(CONF_CUSTOM_HEADERS) == []
+    assert mock_config_entry.data.get(CONF_CUSTOM_HEADERS) == ""
 
 
 async def test_evaluate_subentry_init_error_keeps_typed_name(

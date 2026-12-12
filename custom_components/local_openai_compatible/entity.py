@@ -94,6 +94,7 @@ from .const import (
     RECOMMENDED_TOP_P,
 )
 from .tools import FollowUpTool, StopTalkingTool
+from .yaml_util import parse_mapping
 
 if TYPE_CHECKING:
     from . import OpenAIConfigEntry
@@ -462,42 +463,41 @@ class OpenAIBaseLLMEntity(Entity):
         )
         return messages
 
-    @staticmethod
-    def _parse_key_value_pairs(raw: Any) -> dict[str, str]:
-        """Parse a stored list of "key=value" strings into a dict.
+    def _render_param_value(self, key: str, value: Any) -> Any:
+        """Render Jinja templates inside a stored parameter value.
 
-        Empty keys are dropped. A value may itself contain "=", so only the
-        first separator splits the pair; an item with no "=" is ignored.
+        YAML already carries types (numbers, bools, nested mappings) — those
+        pass through untouched. Strings are rendered as templates with
+        parse_result=True so a template producing a literal keeps its type.
+        A broken template raises rather than sending a half-built body.
         """
-        pairs: dict[str, str] = {}
-        if not isinstance(raw, list):
-            return pairs
-        for item in raw:
-            if not isinstance(item, str) or "=" not in item:
-                continue
-            key, _, value = item.partition("=")
-            key = key.strip()
-            if key:
-                pairs[key] = value
-        return pairs
-
-    def _render_request_parameters(self, options: dict[str, Any]) -> dict[str, Any]:
-        """Render custom request-parameter values as typed Jinja templates.
-
-        parse_result=True so bool/int/dict literals survive as their types. A
-        broken template raises rather than sending a half-built body.
-        """
-        rendered: dict[str, Any] = {}
-        for key, value in self._parse_key_value_pairs(
-            options.get(CONF_REQUEST_PARAMETERS)
-        ).items():
+        if isinstance(value, str):
             try:
-                rendered[key] = template.Template(value, self.hass).async_render()
+                return template.Template(value, self.hass).async_render()
             except Exception as err:
                 raise HomeAssistantError(
                     f"Failed to render request parameter '{key}': {err}"
                 ) from err
-        return rendered
+        if isinstance(value, dict):
+            return {
+                sub: self._render_param_value(f"{key}.{sub}", sub_value)
+                for sub, sub_value in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                self._render_param_value(f"{key}[{i}]", item)
+                for i, item in enumerate(value)
+            ]
+        return value
+
+    def _render_request_parameters(self, options: dict[str, Any]) -> dict[str, Any]:
+        """Render the profile's YAML request parameters for this request."""
+        return {
+            key: self._render_param_value(key, value)
+            for key, value in parse_mapping(
+                options.get(CONF_REQUEST_PARAMETERS)
+            ).items()
+        }
 
     async def _render_custom_headers(self) -> dict[str, str]:
         """Render entry-level custom HTTP headers per request.
@@ -506,9 +506,13 @@ class OpenAIBaseLLMEntity(Entity):
         template error logs a warning and sends an empty string for that header
         rather than failing the whole request.
         """
-        raw = self.entry.data.get(CONF_CUSTOM_HEADERS)
         rendered: dict[str, str] = {}
-        for key, value in self._parse_key_value_pairs(raw).items():
+        for key, value in parse_mapping(self.entry.data.get(CONF_CUSTOM_HEADERS)).items():
+            if not isinstance(value, str):
+                # HTTP headers are strings; YAML scalars (numbers, bools) are
+                # sent as their text form.
+                rendered[key] = str(value)
+                continue
             if "{" not in value:
                 rendered[key] = value
                 continue

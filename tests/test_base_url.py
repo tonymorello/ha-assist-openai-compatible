@@ -84,7 +84,7 @@ async def test_migration_backfills_missing_base_url(hass: HomeAssistant) -> None
         await hass.async_block_till_done()
 
     assert entry.data[CONF_BASE_URL] == TEST_BASE_URL
-    assert entry.minor_version == 9
+    assert entry.minor_version == 10
     assert mock_client.call_args.kwargs["base_url"] == TEST_BASE_URL
 
 

@@ -26,6 +26,8 @@ except ImportError:  # older HA
 
 from .const import (
     CONF_BASE_URL,
+    CONF_CUSTOM_HEADERS,
+    CONF_REQUEST_PARAMETERS,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_NAME,
     DEFAULT_STT_NAME,
@@ -38,6 +40,7 @@ from .const import (
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
 )
+from .yaml_util import dump_mapping, parse_mapping
 
 # Option keys removed with the official lane (their CONF_ constants are gone
 # from const.py); migration drops them from stored subentry data.
@@ -303,6 +306,32 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> 
                     entry, subentry, data=subentry_data
                 )
         hass.config_entries.async_update_entry(entry, minor_version=9)
+
+    if entry.version == 2 and entry.minor_version == 9:
+        # Custom headers and request parameters are now stored as YAML text
+        # (the config fields became YAML editors). Convert legacy "key=value"
+        # pair lists exactly; values are preserved, and anything that parses
+        # to an empty mapping is dropped like the flow would not store it.
+        data = dict(entry.data)
+        if isinstance(data.get(CONF_CUSTOM_HEADERS), list):
+            text = dump_mapping(parse_mapping(data[CONF_CUSTOM_HEADERS]))
+            if text:
+                data[CONF_CUSTOM_HEADERS] = text
+            else:
+                data.pop(CONF_CUSTOM_HEADERS, None)
+            hass.config_entries.async_update_entry(entry, data=data)
+        for subentry in entry.subentries.values():
+            subentry_data = dict(subentry.data)
+            if isinstance(subentry_data.get(CONF_REQUEST_PARAMETERS), list):
+                text = dump_mapping(parse_mapping(subentry_data[CONF_REQUEST_PARAMETERS]))
+                if text:
+                    subentry_data[CONF_REQUEST_PARAMETERS] = text
+                else:
+                    subentry_data.pop(CONF_REQUEST_PARAMETERS, None)
+                hass.config_entries.async_update_subentry(
+                    entry, subentry, data=subentry_data
+                )
+        hass.config_entries.async_update_entry(entry, minor_version=10)
 
     LOGGER.debug(
         "Migration to version %s:%s successful", entry.version, entry.minor_version

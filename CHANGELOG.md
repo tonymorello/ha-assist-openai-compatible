@@ -17,8 +17,12 @@ and no vendor conventions.
 - No default endpoint or model: `base_url` is required (field description shows the
   `http://host:port/v1` shape); model fields preselect only from what the endpoint
   advertises.
-- Per-profile request parameters, custom headers, session-id metadata, context injection,
+- Per-profile request parameters and entry-level custom headers, edited as YAML
+  mappings: nesting sends nested objects, numbers and booleans are sent as written,
+  and string values are Jinja templates rendered per request (headers with
+  `conversation_id` in scope).
   tool-call budget, local-intents-first, `stop_talking`/`follow_up` voice controls,
   sentence-pipelined streaming TTS, decision-model evaluation entities.
 - Config entries written by earlier builds migrate automatically (entry minor 9:
-  `api_mode` and the removed OpenAI-only option keys are dropped).
+  `api_mode` and the removed OpenAI-only option keys are dropped; entry minor 10:
+  stored `key=value` pair lists become YAML text).

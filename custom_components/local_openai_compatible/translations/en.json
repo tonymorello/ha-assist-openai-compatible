@@ -9,6 +9,7 @@
       "credentials_in_url": "The base URL must not contain a username or password. Put authentication in the API key field instead.",
       "invalid_auth": "Invalid authentication",
       "invalid_base_url": "That does not look like a valid http(s) URL.",
+      "invalid_yaml": "That is not a valid YAML mapping. Write 'key: value' lines; indentation nests.",
       "unknown": "Unexpected error"
     },
     "step": {
@@ -33,7 +34,7 @@
         "data_description": {
           "api_key": "The API key for this endpoint. Leave blank if it does not require authentication.",
           "base_url": "The base URL of the OpenAI-compatible API, including any version path, for example http://host:port/v1. The endpoint must implement the Responses API.",
-          "custom_headers": "Headers sent on every request to this provider, one 'name=value' pair per line. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header.",
+          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example:\nX-Traffic-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\nValues may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
           "name": "A label for this provider, for example LiteLLM. Defaults to the endpoint's host."
         },
         "description": "Connect to an OpenAI-compatible API. One entry per server or provider; you add endpoints for individual models afterwards. See the [setup notes]({instructions_url}) for what the endpoint has to support."
@@ -47,7 +48,7 @@
         "data_description": {
           "api_key": "The API key for this endpoint. Leave blank if it does not require authentication.",
           "base_url": "The base URL of the OpenAI-compatible API, including any version path, for example http://host:port/v1. The endpoint must implement the Responses API.",
-          "custom_headers": "Headers sent on every request to this provider, one 'name=value' pair per line. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header."
+          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example:\nX-Traffic-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\nValues may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
         },
         "description": "Update the API base URL, API key, or headers for this entry."
       }
@@ -132,7 +133,7 @@
             "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
-            "request_parameters": "Extra body parameters sent with each request, one 'key=value' pair per line. Values are Jinja templates rendered per request; booleans and numbers are kept as their types."
+            "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request."
           },
           "title": "Additional settings"
         },
@@ -209,7 +210,7 @@
             "tts_speed": "Speed of the generated speech",
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
-            "request_parameters": "Extra parameters sent in the speech request body, one key=value pair per line. Values are Jinja templates rendered per request; booleans and numbers are kept as their types."
+            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request."
           }
         }
       }

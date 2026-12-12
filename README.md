@@ -30,7 +30,9 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
 - **Conversation agent** — an Assist conversation entity, with the LLM Assist API,
   tool calling, and the option set that the shape actually supports: model,
   temperature, top-p, max tokens, reasoning effort, context injection, custom request
-  parameters, custom headers, session-id metadata, tool-call budget
+  parameters and custom headers (entered as YAML mappings — typed values and nested
+  objects are sent as written, string values render as Jinja templates per request),
+  session-id metadata, tool-call budget
 - **AI Task** — for `ai_task.generate_data` / image generation
 - **Speech-to-text** — an STT entity
 - **Text-to-speech** — a TTS entity, with speed control

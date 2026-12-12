@@ -113,7 +113,8 @@ async def test_request_parameters_rendered_into_extra_body(
     mock_init_component,
     mock_create_stream: AsyncMock,
 ) -> None:
-    """Values render per request; typed literals (bool/int) survive."""
+    """Stored pair lists from older builds keep rendering (legacy path);
+    typed literals (bool/int) survive."""
     await _set_chat_model(
         hass,
         mock_config_entry,
@@ -136,6 +137,43 @@ async def test_request_parameters_rendered_into_extra_body(
     assert extra_body["provider"] == "litellm"
     assert extra_body["flag"] is True
     assert extra_body["count"] == 7
+
+
+async def test_yaml_request_parameters_with_nesting(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """YAML parameters: types come from YAML, nesting sends nested objects;
+    template results keep their native type, as they always did."""
+    await _set_chat_model(
+        hass,
+        mock_config_entry,
+        extra={
+            CONF_REQUEST_PARAMETERS: (
+                "provider: litellm\n"
+                "count: 7\n"
+                "flag: true\n"
+                "reasoning:\n"
+                "  effort: low\n"
+                'session: "{{ 1 + 1 }}"'
+            )
+        },
+    )
+
+    await _mock_response(
+        mock_create_stream,
+        create_message_item(id="msg_A", text="OK.", output_index=0),
+    )
+    await _converse(hass, mock_config_entry.entry_id, "hello")
+
+    extra_body = mock_create_stream.call_args.kwargs["extra_body"]
+    assert extra_body["provider"] == "litellm"
+    assert extra_body["count"] == 7
+    assert extra_body["flag"] is True
+    assert extra_body["reasoning"] == {"effort": "low"}
+    assert extra_body["session"] == 2
 
 
 async def test_request_parameters_empty_keys_dropped(
@@ -802,11 +840,12 @@ async def test_request_parameters_field_is_local_text(
 async def test_request_parameters_multiline_persists_and_prefills(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_init_component
 ) -> None:
-    """Typed lines become the stored pair list; reopening shows them back."""
+    """Typed YAML is stored verbatim; reopening shows it back."""
     flow, subentry = await _reach_additional_step(hass, mock_config_entry)
+    typed = 'x: 1\ny: "{{ 1 + 1 }}"\n\n  '
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
-        {CONF_REQUEST_PARAMETERS: "x=1\ny={{ 1 + 1 }}\n\n  \n"},
+        {CONF_REQUEST_PARAMETERS: typed},
     )
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == "model"
@@ -814,12 +853,12 @@ async def test_request_parameters_multiline_persists_and_prefills(
     assert flow["type"] is FlowResultType.ABORT
 
     stored = mock_config_entry.subentries[subentry.subentry_id]
-    assert stored.data[CONF_REQUEST_PARAMETERS] == ["x=1", "y={{ 1 + 1 }}"]
+    assert stored.data[CONF_REQUEST_PARAMETERS] == typed.strip()
 
     # The update schedules a reload; let it settle before reopening.
     await hass.async_block_till_done()
 
-    # Reopening the same profile shows the pairs back as text lines.
+    # Reopening the same profile shows the YAML back.
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
@@ -836,4 +875,4 @@ async def test_request_parameters_multiline_persists_and_prefills(
     marker = next(
         k for k in flow["data_schema"].schema if k.schema == CONF_REQUEST_PARAMETERS
     )
-    assert marker.description == {"suggested_value": "x=1\ny={{ 1 + 1 }}"}
+    assert marker.description == {"suggested_value": 'x: 1\ny: "{{ 1 + 1 }}"'}

@@ -112,29 +112,58 @@ async def test_name_is_not_stored_as_connection_data(hass: HomeAssistant) -> Non
     assert CONF_NAME not in done["data"]
 
 
-def test_header_lines_normalize_to_pair_list() -> None:
-    """The multiline text field yields one string; storage is a pair list.
-    Labels stored by older versions pass through unchanged."""
-    from custom_components.local_openai_compatible.config_flow import (
-        normalize_custom_headers,
+def test_yaml_fields_parse_with_one_grammar() -> None:
+    """The YAML field stores its text; flow and runtime parse with one grammar.
+    Legacy "key=value" pair lists still parse, so stored data from older
+    builds reads the same way."""
+    from custom_components.local_openai_compatible.config_flow import yaml_field_text
+    from custom_components.local_openai_compatible.yaml_util import YAMLError, parse_mapping
+
+    typed = (
+        "X-Hermes-Session-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\n\nX-Two: b=3  "
     )
+    assert yaml_field_text(typed) == typed.strip()
+    assert parse_mapping(typed) == {
+        "X-Hermes-Session-Id": "sylph-{{ now().strftime('%Y-%m-%d') }}",
+        "X-Two": "b=3",
+    }
+    assert parse_mapping(["a=1", "b=2"]) == {"a": "1", "b": "2"}
+    assert parse_mapping(None) == {}
+    assert parse_mapping("") == {}
+    with pytest.raises(YAMLError):
+        parse_mapping("just a sentence, not a mapping")
+    with pytest.raises(YAMLError):
+        parse_mapping("broken: [unclosed")
 
-    assert normalize_custom_headers(
-        "X-Hermes-Session-Id=sylph-{{ now().strftime('%Y-%m-%d') }}\n\n  X-Two=b=3  "
-    ) == [
-        "X-Hermes-Session-Id=sylph-{{ now().strftime('%Y-%m-%d') }}",
-        "X-Two=b=3",
-    ]
-    assert normalize_custom_headers(["a=1", "", "b=2"]) == ["a=1", "b=2"]
-    assert normalize_custom_headers(None) == []
-    assert normalize_custom_headers("") == []
+
+async def test_invalid_headers_yaml_shows_inline_error(hass: HomeAssistant) -> None:
+    """A malformed YAML mapping fails with a field error, not a create."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        new_callable=AsyncMock,
+    ) as mock_list:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_BASE_URL: LITELLM,
+                "api_key": "sk-test",
+                CONF_CUSTOM_HEADERS: "just a sentence, not a mapping",
+            },
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_CUSTOM_HEADERS: "invalid_yaml"}
+    # The malformed text is what the form shows back, and no request was made.
+    assert mock_list.call_count == 0
 
 
-async def test_custom_headers_text_field_persists_as_pair_list(
+async def test_custom_headers_text_field_persists_as_yaml_text(
     hass: HomeAssistant,
 ) -> None:
     """Headers are per-provider connection data: typed locally, stored in the
-    entry — never created as global registry labels."""
+    entry exactly as written — never created as global registry labels."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -154,16 +183,16 @@ async def test_custom_headers_text_field_persists_as_pair_list(
                 CONF_BASE_URL: LITELLM,
                 "api_key": "sk-test",
                 CONF_CUSTOM_HEADERS: (
-                    "X-Hermes-Session-Id=sylph-{{ now().strftime('%Y-%m-%d') }}"
+                    "X-Hermes-Session-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\""
                 ),
             },
         )
         await hass.async_block_till_done()
 
     assert done["type"] is FlowResultType.CREATE_ENTRY
-    assert done["data"][CONF_CUSTOM_HEADERS] == [
-        "X-Hermes-Session-Id=sylph-{{ now().strftime('%Y-%m-%d') }}"
-    ]
+    assert done["data"][CONF_CUSTOM_HEADERS] == (
+        "X-Hermes-Session-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\""
+    )
 
 
 async def test_blank_headers_text_stores_nothing(hass: HomeAssistant) -> None:

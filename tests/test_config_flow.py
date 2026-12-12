@@ -88,7 +88,7 @@ async def test_form(hass: HomeAssistant) -> None:
     assert list(result2["subentries"]) == []
     assert result2["title"] == "api.openai.com"
     assert result2["version"] == 2
-    assert result2["minor_version"] == 9
+    assert result2["minor_version"] == 10
     assert len(mock_setup_entry.mock_calls) == 1
 
 
