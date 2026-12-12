@@ -1,0 +1,24 @@
+{
+  "domain": "local_openai_compatible",
+  "name": "Local OpenAI",
+  "after_dependencies": [
+    "assist_pipeline",
+    "intent"
+  ],
+  "codeowners": [
+    "@tonymorello"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "conversation"
+  ],
+  "documentation": "https://github.com/tonymorello/ha-local-openai",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/tonymorello/ha-local-openai/issues",
+  "requirements": [
+    "openai>=2.45.0",
+    "sentence-stream>=0.1.1"
+  ],
+  "version": "0.1.0"
+}

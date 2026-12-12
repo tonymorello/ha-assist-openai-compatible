@@ -1,0 +1,351 @@
+"""Text to speech support for an OpenAI-shaped endpoint."""
+
+from collections.abc import AsyncGenerator, Mapping
+import logging
+from typing import TYPE_CHECKING, Any, override
+
+from openai import OpenAIError
+from propcache.api import cached_property
+
+from homeassistant.components.tts import (
+    ATTR_PREFERRED_FORMAT,
+    ATTR_VOICE,
+    TextToSpeechEntity,
+    TTSAudioRequest,
+    TTSAudioResponse,
+    TtsAudioType,
+    Voice,
+)
+from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import CONF_PROMPT
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .const import (
+    CONF_CHAT_MODEL,
+    CONF_TTS_SPEED,
+    CONF_TTS_STREAM_AUDIO,
+    CONF_TTS_STREAM_SENTENCES,
+    CONF_TTS_VOICES,
+    DEFAULT_TTS_STREAM_AUDIO,
+    DEFAULT_TTS_STREAM_SENTENCES,
+    RECOMMENDED_TTS_SPEED,
+)
+from .entity import OpenAIBaseLLMEntity
+from .pcm_wav import delivery_format, pcm_as_wav
+from .tts_streaming import PIPELINEABLE_FORMATS, pipelined_audio_stream
+from .voice_list import async_fetch_voices
+
+if TYPE_CHECKING:
+    from . import OpenAIConfigEntry
+
+_LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: OpenAIConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up TTS entities."""
+    client = config_entry.runtime_data
+    for subentry in config_entry.subentries.values():
+        if subentry.subentry_type != "tts":
+            continue
+
+        # Ask the endpoint for its voice registry on every load, so a
+        # subentry created before the registry existed -- or a voice cloned
+        # after it was configured -- appears at the next reload without any
+        # user action. The registry captured at config time is the fallback
+        # for endpoints that do not answer.
+        voices = await async_fetch_voices(client, subentry.data.get(CONF_CHAT_MODEL, ""))
+        if voices is None:
+            voices = subentry.data.get(CONF_TTS_VOICES)
+
+        _LOGGER.info(
+            "TTS %s: offering %d voices from %s",
+            subentry.title,
+            len(voices) if voices else len(OpenAITTSEntity._supported_voices),
+            "endpoint"
+            if voices
+            else "stored-registry"
+            if subentry.data.get(CONF_TTS_VOICES)
+            else "no-registry-fallback",
+        )
+
+        async_add_entities(
+            [OpenAITTSEntity(config_entry, subentry, voices)],
+            config_subentry_id=subentry.subentry_id,
+        )
+
+
+class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
+    """OpenAI TTS entity."""
+
+    _attr_supported_options = [ATTR_VOICE, ATTR_PREFERRED_FORMAT]
+    # https://platform.openai.com/docs/guides/text-to-speech#supported-languages
+    # The model may also generate the audio in different
+    # languages but with lower quality
+    _attr_supported_languages = [
+        "af-ZA",  # Afrikaans
+        "ar-SA",  # Arabic
+        "hy-AM",  # Armenian
+        "az-AZ",  # Azerbaijani
+        "be-BY",  # Belarusian
+        "bs-BA",  # Bosnian
+        "bg-BG",  # Bulgarian
+        "ca-ES",  # Catalan
+        "zh-CN",  # Chinese (Mandarin)
+        "hr-HR",  # Croatian
+        "cs-CZ",  # Czech
+        "da-DK",  # Danish
+        "nl-NL",  # Dutch
+        "en-US",  # English
+        "et-EE",  # Estonian
+        "fi-FI",  # Finnish
+        "fr-FR",  # French
+        "gl-ES",  # Galician
+        "de-DE",  # German
+        "el-GR",  # Greek
+        "he-IL",  # Hebrew
+        "hi-IN",  # Hindi
+        "hu-HU",  # Hungarian
+        "is-IS",  # Icelandic
+        "id-ID",  # Indonesian
+        "it-IT",  # Italian
+        "ja-JP",  # Japanese
+        "kn-IN",  # Kannada
+        "kk-KZ",  # Kazakh
+        "ko-KR",  # Korean
+        "lv-LV",  # Latvian
+        "lt-LT",  # Lithuanian
+        "mk-MK",  # Macedonian
+        "ms-MY",  # Malay
+        "mr-IN",  # Marathi
+        "mi-NZ",  # Maori
+        "ne-NP",  # Nepali
+        "no-NO",  # Norwegian
+        "fa-IR",  # Persian
+        "pl-PL",  # Polish
+        "pt-PT",  # Portuguese
+        "ro-RO",  # Romanian
+        "ru-RU",  # Russian
+        "sr-RS",  # Serbian
+        "sk-SK",  # Slovak
+        "sl-SI",  # Slovenian
+        "es-ES",  # Spanish
+        "sw-KE",  # Swahili
+        "sv-SE",  # Swedish
+        "fil-PH",  # Tagalog (Filipino)
+        "ta-IN",  # Tamil
+        "th-TH",  # Thai
+        "tr-TR",  # Turkish
+        "uk-UA",  # Ukrainian
+        "ur-PK",  # Urdu
+        "vi-VN",  # Vietnamese
+        "cy-GB",  # Welsh
+    ]
+    # Unused, but required by base class.
+    # The models detect the input language automatically.
+    _attr_default_language = "en-US"
+
+    # Fallback for endpoints that do not report their own voices and have no
+    # stored registry: a single neutral voice id. The layer has no opinion
+    # about any vendor's speaker names, and inventing one would be wrong at
+    # least as often as offering "Alloy" to a self-hosted engine.
+    _supported_voices = [Voice("default", "Default")]
+
+    _supported_formats = ["mp3", "opus", "aac", "flac", "wav", "pcm"]
+
+    _attr_has_entity_name = False
+
+    def __init__(
+        self,
+        entry: OpenAIConfigEntry,
+        subentry: ConfigSubentry,
+        voices: list[str] | None = None,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(entry, subentry)
+        self._attr_name = subentry.title
+        # Voices captured at load (or at config time by the flow); None means
+        # the endpoint did not answer and we have nothing better than the
+        # fallback list.
+        self._voices = voices
+
+    def _voice_registry(self) -> list[Voice]:
+        """Return the voices to offer: the endpoint's, else OpenAI's list."""
+        if self._voices:
+            return [Voice(name, name.capitalize()) for name in self._voices]
+        return self._supported_voices
+
+    @callback
+    @override
+    def async_get_supported_voices(self, language: str) -> list[Voice]:
+        """Return a list of supported voices for a language."""
+        return self._voice_registry()
+
+    @cached_property
+    @override
+    def default_options(self) -> Mapping[str, Any]:
+        """Return a mapping with the default options."""
+        return {
+            ATTR_VOICE: self._voice_registry()[0].voice_id,
+            ATTR_PREFERRED_FORMAT: "mp3",
+        }
+
+    def _resolve_format(self, response_format: str | None) -> tuple[str, str]:
+        """Return (extension to report, codec to request) for a preferred format.
+
+        ``raw``/``pcm`` is reported as ``wav`` because ffmpeg has no pcm
+        input format and a reported pcm extension plays as silence on
+        satellites; ``opus`` is reported as ``ogg`` for the same reason.
+        """
+        if response_format is None:
+            response_format = str(self.default_options[ATTR_PREFERRED_FORMAT])
+        if response_format in ("ogg", "oga"):
+            return "ogg", "opus"
+        if response_format == "raw":
+            response_format = "pcm"
+        if response_format not in self._supported_formats:
+            response_format = str(self.default_options[ATTR_PREFERRED_FORMAT])
+        return delivery_format(response_format), response_format
+
+    def _speech_kwargs(self, options: Mapping[str, Any], message: str, codec: str) -> dict[str, Any]:
+        """Build the speech request arguments from merged options.
+
+        An unset prompt must NOT send ``instructions`` at all: providers
+        treat a non-empty instructions field as style control, and
+        ``str(None)`` would send the literal word "None" as the instruction.
+        """
+        kwargs = {
+            "model": options[CONF_CHAT_MODEL],
+            "voice": options[ATTR_VOICE],
+            "input": message,
+            "speed": options.get(CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED),
+            "response_format": codec,
+        }
+        prompt = options.get(CONF_PROMPT)
+        if prompt:
+            kwargs["instructions"] = str(prompt)
+        return kwargs
+
+    async def _synthesize(
+        self, options: Mapping[str, Any], message: str, codec: str
+    ) -> AsyncGenerator[bytes, None]:
+        """Request one speech synthesis and yield audio bytes as they arrive.
+
+        ``with_streaming_response`` asks the endpoint for chunked transfer,
+        so the first chunk reaches playback while the rest is still being
+        synthesised; endpoints that ignore it simply deliver the whole
+        response at once. A response that starts with ``{`` is an error body
+        that some endpoints return with a 200 status -- refuse it rather
+        than poison Home Assistant's TTS cache with JSON bytes.
+        """
+        client = self.entry.runtime_data
+        # Custom request parameters (per-profile) ride in extra_body, exactly
+        # like the conversation profile: unset adds no key, a broken template
+        # raises before the request goes out.
+        speech_kwargs = self._speech_kwargs(options, message, codec)
+        extra_body = self._render_request_parameters(options)
+        if extra_body:
+            speech_kwargs["extra_body"] = extra_body
+        try:
+            async with client.audio.speech.with_streaming_response.create(
+                **speech_kwargs
+            ) as response:
+                first = True
+                async for chunk in response.iter_bytes():
+                    if first:
+                        first = False
+                        if chunk[:1] == b"{":
+                            raise HomeAssistantError(
+                                "TTS endpoint returned a JSON body instead of audio"
+                            )
+                    yield chunk
+        except OpenAIError as exc:
+            _LOGGER.exception("Error during TTS")
+            raise HomeAssistantError(exc) from exc
+
+    @override
+    async def async_get_tts_audio(
+        self, message: str, language: str, options: dict[str, Any]
+    ) -> TtsAudioType:
+        """Load tts audio file from the engine."""
+
+        merged = {**self.default_options, **self.subentry.data, **options}
+        response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
+        data = bytearray()
+        async for chunk in self._synthesize(merged, message, codec):
+            data.extend(chunk)
+        return response_format, bytes(data)
+
+    @override
+    async def async_stream_tts_audio(self, request: TTSAudioRequest) -> TTSAudioResponse:
+        """Generate speech from an incoming message stream.
+
+        Two switches decide the shape, both per profile:
+
+        - ``tts_stream_audio``: yield chunks as the endpoint produces them
+          instead of waiting for the whole clip. Off sends the request down
+          the classic single-fetch path -- the escape hatch for endpoints
+          that mangle chunked HTTP.
+        - ``tts_stream_sentences``: synthesise sentence by sentence from the
+          arriving text so playback of the first sentence overlaps with the
+          agent still composing the rest. Only pcm and mp3 responses can be
+          joined cleanly; other formats collapse to one request. When the
+          text turns out to be complete up front (a plain speak call), the
+          pipeline collapses to exactly one request too.
+
+        Overriding this method is also what tells Home Assistant the entity
+        accepts streaming input.
+        """
+        merged = {**self.default_options, **self.subentry.data, **request.options}
+        response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
+
+        if not merged.get(CONF_TTS_STREAM_AUDIO, DEFAULT_TTS_STREAM_AUDIO) or codec not in (
+            "pcm",
+            "mp3",
+        ):
+            # Atomic path, mirroring core's default wrapper: drain the text,
+            # fetch once, yield the whole clip. wav and friends stay here
+            # because a streamed header would claim a length nobody knows.
+            message = "".join([chunk async for chunk in request.message_gen])
+            extension, data = await self.async_get_tts_audio(
+                message, request.language, request.options
+            )
+            if extension is None or data is None:
+                raise HomeAssistantError(
+                    f"TTS engine {self.entity_id} returned no audio"
+                )
+
+            async def _one_shot() -> AsyncGenerator[bytes, None]:
+                yield data
+
+            return TTSAudioResponse(extension=extension, data_gen=_one_shot())
+
+        async def synthesize(text: str) -> AsyncGenerator[bytes, None]:
+            async for chunk in self._synthesize(merged, text, codec):
+                yield chunk
+
+        if merged.get(CONF_TTS_STREAM_SENTENCES, DEFAULT_TTS_STREAM_SENTENCES):
+            data_gen: AsyncGenerator[bytes, None] = pipelined_audio_stream(
+                request.message_gen,
+                synthesize,
+                codec,
+                lambda coro, name: self.hass.async_create_task(coro, name),
+            )
+        else:
+            message = "".join([chunk async for chunk in request.message_gen])
+            data_gen = synthesize(message)
+
+        if codec == "pcm":
+            # HA's ffmpeg has no pcm input format; ship a streaming WAV
+            # wrapper instead (unknown length, filled by the reader).
+            return TTSAudioResponse(
+                extension=delivery_format("pcm"), data_gen=pcm_as_wav(data_gen)
+            )
+        return TTSAudioResponse(extension=response_format, data_gen=data_gen)

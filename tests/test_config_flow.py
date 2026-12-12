@@ -1,0 +1,900 @@
+"""Test the OpenAI Conversation config flow."""
+
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from openai import APIConnectionError, AuthenticationError, BadRequestError
+from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputText
+import pytest
+
+from .conftest import TEST_BASE_URL
+
+from homeassistant import config_entries
+from custom_components.local_openai_compatible.config_flow import (
+    RECOMMENDED_CONVERSATION_OPTIONS,
+)
+from custom_components.local_openai_compatible.const import (
+    CONF_BASE_URL,
+    CONF_CHAT_MODEL,
+    CONF_IMAGE_MODEL,
+    CONF_MAX_TOOL_CALLS,
+    CONF_MAX_TOKENS,
+    CONF_REASONING_EFFORT,
+    CONF_RECOMMENDED,
+    CONF_TEMPERATURE,
+    CONF_TOP_P,
+    CONF_TTS_SPEED,
+    CONF_TTS_STREAM_AUDIO,
+    CONF_TTS_STREAM_SENTENCES,
+    CONF_TTS_VOICES,
+    DEFAULT_AI_TASK_NAME,
+    DEFAULT_CONVERSATION_NAME,
+    DEFAULT_STT_NAME,
+    DEFAULT_TTS_NAME,
+    DOMAIN,
+    RECOMMENDED_AI_TASK_OPTIONS,
+    RECOMMENDED_STT_OPTIONS,
+    RECOMMENDED_TTS_OPTIONS,
+)
+from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+
+async def test_form(hass: HomeAssistant) -> None:
+    """Test we get the form."""
+    # Pretend we already set up a config entry.
+    hass.config.components.add("local_openai_compatible")
+    MockConfigEntry(
+        domain=DOMAIN,
+        state=config_entries.ConfigEntryState.LOADED,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {}
+
+    with (
+        patch(
+            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.local_openai_compatible.async_setup_entry",
+            return_value=True,
+        ) as mock_setup_entry,
+    ):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "api_key": "bla",
+                CONF_BASE_URL: TEST_BASE_URL,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["data"] == {
+        "api_key": "bla",
+        CONF_BASE_URL: TEST_BASE_URL,
+    }
+    assert result2["options"] == {}
+    # Setup creates the provider only. Entities are added afterwards, one per
+    # type and model, so nothing here is guessed on the user's behalf.
+    assert list(result2["subentries"]) == []
+    assert result2["title"] == "api.openai.com"
+    assert result2["version"] == 2
+    assert result2["minor_version"] == 9
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_duplicate_entry_is_allowed(hass: HomeAssistant) -> None:
+    """Several entries may point at one provider.
+
+    An already_configured abort on matching url+key would block legitimate
+    setups: one entry per provider-side key, or a second entry against the
+    same server. This integration does not abort -- see async_step_user.
+    """
+    # Pinned to the current version: the v1 -> v2 migration collapses multiple
+    # entries, which would remove one and mask what this test is checking.
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "bla", CONF_BASE_URL: TEST_BASE_URL},
+        version=2,
+        minor_version=8,
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert not result["errors"]
+
+    with (
+        patch(
+            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.local_openai_compatible.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_API_KEY: "bla",
+                CONF_BASE_URL: TEST_BASE_URL,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+
+
+async def test_creating_conversation_subentry(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating a conversation subentry."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert not result["errors"]
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {"name": "My Custom Agent", **RECOMMENDED_CONVERSATION_OPTIONS},
+    )
+    await hass.async_block_till_done()
+
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "My Custom Agent"
+
+    processed_options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
+    processed_options[CONF_PROMPT] = processed_options[CONF_PROMPT].strip()
+    # The init step now asks for the model, so the created subentry records
+    # one explicitly (the empty default from discovery) instead of falling back
+    # to the default at request time.
+    processed_options[CONF_CHAT_MODEL] = ""
+
+    assert result2["data"] == processed_options
+
+
+async def test_creating_conversation_subentry_not_loaded(
+    hass: HomeAssistant,
+    mock_init_component,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating a conversation subentry when entry is not loaded."""
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "conversation"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+
+
+async def test_subentry_recommended(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Test the subentry flow with recommended settings."""
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    options = await hass.config_entries.subentries.async_configure(
+        subentry_flow["flow_id"],
+        {
+            "prompt": "Speak like a pirate",
+            "recommended": True,
+        },
+    )
+    await hass.async_block_till_done()
+    assert options["type"] is FlowResultType.ABORT
+    assert options["reason"] == "reconfigure_successful"
+    assert subentry.data["prompt"] == "Speak like a pirate"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        (APIConnectionError(request=None), "cannot_connect"),
+        (
+            AuthenticationError(
+                response=httpx.Response(status_code=None, request=""),
+                body=None,
+                message=None,
+            ),
+            "invalid_auth",
+        ),
+        (
+            BadRequestError(
+                response=httpx.Response(status_code=None, request=""),
+                body=None,
+                message=None,
+            ),
+            "unknown",
+        ),
+    ],
+)
+async def test_form_invalid_auth(hass: HomeAssistant, side_effect, error) -> None:
+    """Test we handle invalid auth."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        new_callable=AsyncMock,
+        side_effect=side_effect,
+    ):
+        result2 = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "api_key": "bla",
+                CONF_BASE_URL: TEST_BASE_URL,
+            },
+        )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {"base": error}
+
+
+async def test_form_credentials_in_base_url(hass: HomeAssistant) -> None:
+    """A base_url with embedded credentials must be rejected, not accepted."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result2 = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_BASE_URL: "https://user:secret@192.0.2.10:4000/v1",
+            "api_key": "bla",
+        },
+    )
+
+    assert result2["type"] is FlowResultType.FORM
+    assert result2["errors"] == {"base": "credentials_in_url"}
+
+
+async def test_creating_ai_task_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+) -> None:
+    """Test creating an AI task subentry."""
+    old_subentries = set(mock_config_entry.subentries)
+    # Original conversation + ai_task + stt + tts
+    assert len(mock_config_entry.subentries) == 4
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+    assert not result.get("errors")
+
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            "name": "Custom AI Task",
+            CONF_RECOMMENDED: True,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result2.get("type") is FlowResultType.CREATE_ENTRY
+    assert result2.get("title") == "Custom AI Task"
+    assert result2.get("data") == {
+        CONF_RECOMMENDED: True,
+        CONF_CHAT_MODEL: "",
+    }
+
+    assert (
+        len(mock_config_entry.subentries) == 5
+    )  # Original conversation + stt + tts + ai_task + new ai_task
+
+    new_subentry_id = list(set(mock_config_entry.subentries) - old_subentries)[0]
+    new_subentry = mock_config_entry.subentries[new_subentry_id]
+    assert new_subentry.subentry_type == "ai_task_data"
+    assert new_subentry.title == "Custom AI Task"
+
+
+async def test_ai_task_subentry_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating an AI task subentry when entry is not loaded."""
+    # Don't call mock_init_component to simulate not loaded state
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "entry_not_loaded"
+
+
+async def test_creating_ai_task_subentry_additional(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+) -> None:
+    """Test creating an AI task subentry with additional settings."""
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+
+    # Go to additional settings
+    result2 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            "name": "Advanced AI Task",
+            CONF_RECOMMENDED: False,
+            CONF_CHAT_MODEL: "gpt-4o",
+        },
+    )
+
+    assert result2.get("type") is FlowResultType.FORM
+    assert result2.get("step_id") == "additional"
+
+    # Configure additional settings
+    result3 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MAX_TOKENS: 200,
+            CONF_TEMPERATURE: 0.5,
+            CONF_TOP_P: 0.9,
+        },
+    )
+
+    assert result3.get("type") is FlowResultType.FORM
+    assert result3.get("step_id") == "model"
+
+    # Configure model settings
+    result4 = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_REASONING_EFFORT: "low",
+        },
+    )
+
+    assert result4.get("type") is FlowResultType.CREATE_ENTRY
+    assert result4.get("title") == "Advanced AI Task"
+    assert result4.get("data") == {
+        CONF_RECOMMENDED: False,
+        CONF_CHAT_MODEL: "gpt-4o",
+        CONF_MAX_TOKENS: 200,
+        CONF_TEMPERATURE: 0.5,
+        CONF_TOP_P: 0.9,
+        CONF_REASONING_EFFORT: "low",
+    }
+
+
+async def test_creating_stt_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+) -> None:
+    """Test creating a STT subentry."""
+    old_subentries = set(mock_config_entry.subentries)
+    # Original conversation + ai_task + stt + tts
+    assert len(mock_config_entry.subentries) == 4
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "stt"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "init"
+    assert not result.get("errors")
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            "name": "Custom STT",
+            CONF_PROMPT: (
+                "Umm, let me think like, hmm\u2026 Okay,"
+                " here’s what I’m, like, thinking."
+            ),
+            CONF_CHAT_MODEL: "gpt-4o-transcribe",
+        },
+    )
+
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert result.get("title") == "Custom STT"
+    assert result.get("data") == {
+        CONF_PROMPT: (
+            "Umm, let me think like, hmm\u2026 Okay, here’s what I’m, like, thinking."
+        ),
+        CONF_CHAT_MODEL: "gpt-4o-transcribe",
+    }
+
+    assert (
+        len(mock_config_entry.subentries) == 5
+    )  # Original conversation + ai_task + tts + original stt + new stt
+
+    new_subentry_id = list(set(mock_config_entry.subentries) - old_subentries)[0]
+    new_subentry = mock_config_entry.subentries[new_subentry_id]
+    assert new_subentry.subentry_type == "stt"
+    assert new_subentry.title == "Custom STT"
+
+
+async def test_stt_subentry_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating a STT subentry when entry is not loaded."""
+    # Don't call mock_init_component to simulate not loaded state
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "stt"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "entry_not_loaded"
+
+
+async def test_stt_reconfigure(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Test reconfiguring the STT subentry updates prompt and chat model."""
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "stt"
+    ][0]
+    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    options = await hass.config_entries.subentries.async_configure(
+        subentry_flow["flow_id"],
+        {
+            "prompt": "This is a conversation about smart pirate ships.",
+            "chat_model": "gpt-4o-mini-transcribe-2025-12-15",
+        },
+    )
+    await hass.async_block_till_done()
+    assert options["type"] is FlowResultType.ABORT
+    assert options["reason"] == "reconfigure_successful"
+    assert subentry.data["prompt"] == "This is a conversation about smart pirate ships."
+    assert subentry.data["chat_model"] == "gpt-4o-mini-transcribe-2025-12-15"
+
+
+async def test_creating_tts_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+) -> None:
+    """Test creating a TTS subentry."""
+    old_subentries = set(mock_config_entry.subentries)
+    # Original conversation + ai_task + stt + tts
+    assert len(mock_config_entry.subentries) == 4
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "tts"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+        assert result.get("type") is FlowResultType.FORM
+        assert result.get("step_id") == "init"
+        assert not result.get("errors")
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {
+                "name": "Custom TTS",
+                CONF_PROMPT: "Speak like a drunk pirate",
+                CONF_TTS_SPEED: 0.85,
+            },
+        )
+
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert result.get("title") == "Custom TTS"
+    assert result.get("data") == {
+        CONF_PROMPT: "Speak like a drunk pirate",
+        CONF_TTS_SPEED: 0.85,
+        CONF_CHAT_MODEL: "",
+        # The latency switches default on; the flow materializes them so a
+        # profile's stored config states its behavior explicitly.
+        CONF_TTS_STREAM_AUDIO: True,
+        CONF_TTS_STREAM_SENTENCES: True,
+    }
+
+    assert (
+        len(mock_config_entry.subentries) == 5
+    )  # Original conversation + ai_task + stt + tts + new tts
+
+    new_subentry_id = list(set(mock_config_entry.subentries) - old_subentries)[0]
+    new_subentry = mock_config_entry.subentries[new_subentry_id]
+    assert new_subentry.subentry_type == "tts"
+    assert new_subentry.title == "Custom TTS"
+
+
+async def test_tts_subentry_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating a TTS subentry when entry is not loaded."""
+    # Don't call mock_init_component to simulate not loaded state
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "tts"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "entry_not_loaded"
+
+
+async def test_tts_reconfigure(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Test the tts subentry reconfigure flow."""
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
+    ][0]
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        options = await hass.config_entries.subentries.async_configure(
+            subentry_flow["flow_id"],
+            {
+                "prompt": "Speak like a pirate",
+                "tts_speed": 0.5,
+            },
+        )
+        await hass.async_block_till_done()
+    assert options["type"] is FlowResultType.ABORT
+    assert options["reason"] == "reconfigure_successful"
+    assert subentry.data["prompt"] == "Speak like a pirate"
+    assert subentry.data["tts_speed"] == 0.5
+
+
+async def test_creating_tts_subentry_captures_voice_registry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+) -> None:
+    """The voice registry comes from the endpoint, not from OpenAI's list."""
+    old_subentries = set(mock_config_entry.subentries)
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=["janet", "jinx", "zara"],
+    ) as mock_fetch_voices:
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "tts"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        assert result.get("type") is FlowResultType.FORM
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {
+                "name": "Janet TTS",
+                CONF_CHAT_MODEL: "qwen3-tts-clone",
+            },
+        )
+
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert result.get("data")[CONF_CHAT_MODEL] == "qwen3-tts-clone"
+    assert result.get("data")[CONF_TTS_VOICES] == ["janet", "jinx", "zara"]
+
+    mock_fetch_voices.assert_awaited_once()
+    assert mock_fetch_voices.await_args is not None
+    assert mock_fetch_voices.await_args.args[1] == "qwen3-tts-clone"
+
+    new_subentry_id = list(set(mock_config_entry.subentries) - old_subentries)[0]
+    assert mock_config_entry.subentries[new_subentry_id].data[CONF_TTS_VOICES] == [
+        "janet",
+        "jinx",
+        "zara",
+    ]
+
+
+async def test_tts_reconfigure_refreshes_voice_registry(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Reconfigure re-asks the endpoint, so a newly cloned voice appears."""
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
+    ][0]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**RECOMMENDED_TTS_OPTIONS, CONF_TTS_VOICES: ["zara"]},
+    )
+    # The flow refuses to start while the entry is still loading; let the
+    # update settle before opening it, rather than racing the setup.
+    await hass.async_block_till_done()
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=["janet", "jinx", "zara"],
+    ):
+        subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        options = await hass.config_entries.subentries.async_configure(
+            subentry_flow["flow_id"],
+            {CONF_CHAT_MODEL: "qwen3-tts-clone"},
+        )
+        await hass.async_block_till_done()
+
+    assert options["type"] is FlowResultType.ABORT
+    assert options["reason"] == "reconfigure_successful"
+    assert subentry.data[CONF_TTS_VOICES] == ["janet", "jinx", "zara"]
+
+
+async def test_tts_reconfigure_keeps_registry_when_endpoint_silent(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """An endpoint that does not answer must not erase a stored registry."""
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
+    ][0]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**RECOMMENDED_TTS_OPTIONS, CONF_TTS_VOICES: ["janet", "zara"]},
+    )
+    await hass.async_block_till_done()
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        options = await hass.config_entries.subentries.async_configure(
+            subentry_flow["flow_id"],
+            {CONF_CHAT_MODEL: "qwen3-tts-clone"},
+        )
+        await hass.async_block_till_done()
+
+    assert options["type"] is FlowResultType.ABORT
+    assert subentry.data[CONF_TTS_VOICES] == ["janet", "zara"]
+
+
+async def test_reauth(hass: HomeAssistant) -> None:
+    """Test we can reauthenticate."""
+    # Pretend we already set up a config entry.
+    hass.config.components.add("local_openai_compatible")
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "old-key", CONF_BASE_URL: TEST_BASE_URL},
+        state=config_entries.ConfigEntryState.LOADED,
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with (
+        patch(
+            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.local_openai_compatible.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_API_KEY: "new_api_key",
+                CONF_BASE_URL: TEST_BASE_URL,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == "new_api_key"
+
+
+async def test_reauth_preserves_base_url(hass: HomeAssistant) -> None:
+    """Reauth must not silently reset a configured base_url to the default.
+
+    Regression test: async_step_reauth_confirm used to show
+    STEP_USER_DATA_SCHEMA without prefilling suggested values (unlike
+    async_step_user, which does), so the reauth form displayed
+    TEST_BASE_URL instead of the entry's actual base_url -- and a user
+    re-authenticating after a key rotation would have their integration
+    silently repointed from their configured endpoint (e.g. LiteLLM) back to
+    api.openai.com.
+    """
+    hass.config.components.add("local_openai_compatible")
+    configured_base_url = "http://192.0.2.10:4000/v1"
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "old-key", CONF_BASE_URL: configured_base_url},
+        state=config_entries.ConfigEntryState.LOADED,
+        version=2,
+        minor_version=7,
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    # The shown form must suggest the entry's own base_url, not the schema
+    # default -- this is the actual bug. Without the fix this assertion
+    # fails because no suggested_value is set at all.
+    schema_keys = result["data_schema"].schema
+    base_url_marker = next(k for k in schema_keys if k == CONF_BASE_URL)
+    assert base_url_marker.description == {"suggested_value": configured_base_url}
+
+    with (
+        patch(
+            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "custom_components.local_openai_compatible.async_setup_entry",
+            return_value=True,
+        ),
+    ):
+        # A real browser resubmits whatever is displayed in the form, so an
+        # unmodified base_url field is submitted back as-is alongside the
+        # new key -- this is what "the user didn't touch the field" means.
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_API_KEY: "new_api_key",
+                CONF_BASE_URL: configured_base_url,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == "new_api_key"
+    assert mock_config_entry.data[CONF_BASE_URL] == configured_base_url
+
+
+@pytest.mark.parametrize(
+    ("current_llm_apis", "suggested_llm_apis", "expected_options"),
+    [
+        ("assist", ["assist"], ["assist"]),
+        (["assist"], ["assist"], ["assist"]),
+        ("non-existent", [], ["assist"]),
+        (["non-existent"], [], ["assist"]),
+        (["assist", "non-existent"], ["assist"], ["assist"]),
+    ],
+)
+async def test_reconfigure_conversation_subentry_llm_api_schema(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    current_llm_apis: list[str],
+    suggested_llm_apis: list[str],
+    expected_options: list[str],
+) -> None:
+    """Test llm_hass_api field values when reconfiguring a conversation subentry."""
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_LLM_HASS_API: current_llm_apis},
+    )
+    await hass.async_block_till_done()
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.openai.AsyncOpenAI.models",
+    ):
+        subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+
+    assert subentry_flow["type"] is FlowResultType.FORM
+    assert subentry_flow["step_id"] == "init"
+
+    # Only valid LLM APIs should be suggested and shown as options
+    schema = subentry_flow["data_schema"].schema
+    key = next(k for k in schema if k == CONF_LLM_HASS_API)
+    assert key.description
+    assert key.description.get("suggested_value") == suggested_llm_apis
+    field_schema = schema[key]
+    assert field_schema.config
+    assert [
+        opt["value"] for opt in field_schema.config.get("options")
+    ] == expected_options
+
+
+async def _reconfigure_cap(
+    hass: HomeAssistant, mock_config_entry, subentry, cap: float | None
+) -> None:
+    """Drive the reconfigure flow through the additional step with a cap."""
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {
+            CONF_RECOMMENDED: False,
+            CONF_CHAT_MODEL: "gpt-5",
+            CONF_PROMPT: "Hello",
+            CONF_LLM_HASS_API: ["assist"],
+        },
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "additional"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {} if cap is None else {CONF_MAX_TOOL_CALLS: cap},
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "model"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {CONF_REASONING_EFFORT: "low"},
+    )
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+
+async def test_subentry_reconfigure_tool_call_cap(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """The tool-call cap updates on reconfigure in both directions."""
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data={**subentry.data, CONF_MAX_TOOL_CALLS: 5}
+    )
+    await hass.async_block_till_done()
+
+    # Back to the default: the stored deviation must be removed, not kept.
+    await _reconfigure_cap(hass, mock_config_entry, subentry, 10.0)
+    assert CONF_MAX_TOOL_CALLS not in subentry.data
+
+    # A deviation is stored as an int even though the selector sends floats.
+    await _reconfigure_cap(hass, mock_config_entry, subentry, 3.0)
+    assert subentry.data[CONF_MAX_TOOL_CALLS] == 3
+    assert isinstance(subentry.data[CONF_MAX_TOOL_CALLS], int)
+

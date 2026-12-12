@@ -1,0 +1,974 @@
+"""Base entity for an OpenAI-shaped endpoint."""
+
+import base64
+from collections.abc import AsyncGenerator, Callable, Iterable
+import json
+from mimetypes import guess_file_type
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
+
+import openai
+from openai._streaming import AsyncStream
+from openai.types.responses import (
+    EasyInputMessageParam,
+    FunctionToolParam,
+    Response,
+    ResponseCompletedEvent,
+    ResponseErrorEvent,
+    ResponseFailedEvent,
+    ResponseFunctionCallArgumentsDeltaEvent,
+    ResponseFunctionCallArgumentsDoneEvent,
+    ResponseFunctionToolCall,
+    ResponseFunctionToolCallParam,
+    ResponseIncompleteEvent,
+    ResponseInputFileParam,
+    ResponseInputImageParam,
+    ResponseInputMessageContentListParam,
+    ResponseInputParam,
+    ResponseInputTextParam,
+    ResponseOutputItemAddedEvent,
+    ResponseOutputItemDoneEvent,
+    ResponseOutputMessage,
+    ResponseReasoningItem,
+    ResponseReasoningItemParam,
+    ResponseReasoningSummaryTextDeltaEvent,
+    ResponseStreamEvent,
+    ResponseTextDeltaEvent,
+    ToolChoiceTypesParam,
+    ToolParam,
+)
+from openai.types.responses.response_create_params import (
+    Reasoning,
+    ResponseCreateParamsStreaming,
+)
+from openai.types.responses.response_input_param import (
+    FunctionCallOutput,
+    ImageGenerationCall as ImageGenerationCallParam,
+)
+from openai.types.responses.response_output_item import ImageGenerationCall
+from openai.types.responses.tool_param import ImageGeneration
+from probatio import to_openapi
+import voluptuous as vol
+
+from homeassistant.components import ai_task, conversation
+from homeassistant.config_entries import ConfigSubentry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    floor_registry as fr,
+    llm,
+    template,
+)
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util import slugify
+
+from .const import (
+    DEFAULT_REASONING_EFFORT,
+    CONF_CHAT_MODEL,
+    CONF_CONTENT_INJECTION_METHOD,
+    CONF_CONTEXT_INJECTION_TEMPLATE,
+    CONTENT_INJECTION_GUARD,
+    DEFAULT_CONTEXT_INJECTION_TEMPLATE,
+    CONF_CUSTOM_HEADERS,
+    CONF_IMAGE_MODEL,
+    CONF_MAX_TOKENS,
+    CONF_MAX_TOOL_CALLS,
+    DEFAULT_MAX_TOOL_CALLS,
+    CONF_PASS_SESSION_ID,
+    CONF_REASONING_EFFORT,
+    CONF_REASONING_ONLY_FIRST,
+    CONF_REQUEST_PARAMETERS,
+    CONF_TEMPERATURE,
+    CONF_TOP_P,
+    TOOL_NAME_STOP_TALKING,
+    TOOL_NAME_FOLLOW_UP,
+    CONF_ENABLE_SILENT_RESPONSES,
+    CONF_ENABLE_FOLLOW_UP,
+    DOMAIN,
+    LOGGER,
+    RECOMMENDED_MAX_TOKENS,
+    RECOMMENDED_TEMPERATURE,
+    RECOMMENDED_TOP_P,
+)
+from .tools import FollowUpTool, StopTalkingTool
+
+if TYPE_CHECKING:
+    from . import OpenAIConfigEntry
+
+
+# Max number of back and forth with the LLM to generate a response
+MAX_TOOL_ITERATIONS = DEFAULT_MAX_TOOL_CALLS
+
+# Same tuple HA core's ChatLog.continue_conversation uses: an answer ending
+# with one of these keeps the mic open through core's own heuristic, so a
+# follow_up call on top of it is redundant. Kept in sync deliberately.
+QUESTION_SUFFIXES = ("?", ";", "？")
+
+
+def _adjust_schema(schema: dict[str, Any]) -> None:
+    """Adjust the output schema to be compatible with OpenAI API."""
+    if schema["type"] == "object":
+        # Strict mode is requested on the response format, not here: `strict` is
+        # not a JSON Schema keyword, and Anthropic (e.g. via LiteLLM) rejects it.
+        schema.setdefault("additionalProperties", False)
+        if "properties" not in schema:
+            return
+
+        if "required" not in schema:
+            schema["required"] = []
+
+        # Ensure all properties are required
+        for prop, prop_info in schema["properties"].items():
+            _adjust_schema(prop_info)
+            if prop not in schema["required"]:
+                prop_info["type"] = [prop_info["type"], "null"]
+                schema["required"].append(prop)
+
+    elif schema["type"] == "array":
+        if "items" not in schema:
+            return
+
+        _adjust_schema(schema["items"])
+
+
+def _format_structured_output(
+    schema: vol.Schema, llm_api: llm.APIInstance | None
+) -> dict[str, Any]:
+    """Format the schema to be compatible with OpenAI API."""
+    result: dict[str, Any] = to_openapi(
+        schema,
+        custom_serializer=(
+            llm_api.custom_serializer if llm_api else llm.selector_serializer
+        ),
+    )
+
+    _adjust_schema(result)
+
+    return result
+
+
+def _format_tool(
+    tool: llm.Tool, custom_serializer: Callable[[Any], Any] | None
+) -> FunctionToolParam:
+    """Format tool specification."""
+    unsupported_keys = {"oneOf", "anyOf", "allOf", "enum", "not"}
+    schema = to_openapi(tool.parameters, custom_serializer=custom_serializer)
+    if unsupported_keys.intersection(schema):
+        schema = {k: v for k, v in schema.items() if k not in unsupported_keys}
+
+    return FunctionToolParam(
+        type="function",
+        name=tool.name,
+        parameters=schema,
+        description=tool.description,
+        strict=False,
+    )
+
+
+def _convert_content_to_param(
+    chat_content: Iterable[conversation.Content],
+) -> ResponseInputParam:
+    """Convert any native chat message for this agent to the native format."""
+    messages: ResponseInputParam = []
+    reasoning_summary: list[str] = []
+
+    for content in chat_content:
+        if isinstance(content, conversation.ToolResultContent):
+            messages.append(
+                FunctionCallOutput(
+                    type="function_call_output",
+                    call_id=content.tool_call_id,
+                    output=json_dumps(content.tool_result),
+                )
+            )
+            continue
+
+        if content.content:
+            # Roles pass through unchanged: the SDK accepts system as an input
+            # item role and engines render it as their top-authority channel.
+            role: Literal["user", "assistant", "system", "developer"] = content.role
+            messages.append(
+                EasyInputMessageParam(
+                    type="message", role=role, content=content.content
+                )
+            )
+
+        if isinstance(content, conversation.AssistantContent):
+            if content.tool_calls:
+                for tool_call in content.tool_calls:
+                    messages.append(
+                        ResponseFunctionToolCallParam(
+                            type="function_call",
+                            name=tool_call.tool_name,
+                            arguments=json_dumps(tool_call.tool_args),
+                            call_id=tool_call.id,
+                        )
+                    )
+
+            if content.thinking_content:
+                reasoning_summary.append(content.thinking_content)
+
+            if isinstance(content.native, ResponseReasoningItem):
+                messages.append(
+                    ResponseReasoningItemParam(
+                        type="reasoning",
+                        id=content.native.id,
+                        summary=(
+                            [
+                                {
+                                    "type": "summary_text",
+                                    "text": summary,
+                                }
+                                for summary in reasoning_summary
+                            ]
+                            if content.thinking_content
+                            else []
+                        ),
+                        encrypted_content=content.native.encrypted_content,
+                    )
+                )
+                reasoning_summary = []
+            elif isinstance(content.native, ImageGenerationCall):
+                messages.append(
+                    cast(ImageGenerationCallParam, content.native.to_dict())
+                )
+
+    return messages
+
+
+def _raise_incomplete(response: Response) -> NoReturn:
+    """Raise for a response that stopped before it was finished."""
+    if response.incomplete_details and response.incomplete_details.reason:
+        reason: str = response.incomplete_details.reason
+    else:
+        reason = "unknown reason"
+
+    if reason == "max_output_tokens":
+        reason = "max output tokens reached"
+    elif reason == "content_filter":
+        reason = "content filter triggered"
+
+    raise HomeAssistantError(f"Endpoint response incomplete: {reason}")
+
+
+async def _transform_stream(  # noqa: C901 - This is complex, but better to have it in one place
+    chat_log: conversation.ChatLog,
+    stream: AsyncStream[ResponseStreamEvent],
+) -> AsyncGenerator[
+    conversation.AssistantContentDeltaDict | conversation.ToolResultContentDeltaDict
+]:
+    """Transform an OpenAI-shaped delta stream into HA format."""
+    last_summary_index = None
+    last_role: Literal["assistant", "tool_result"] | None = None
+
+    async for event in stream:
+        LOGGER.debug("Received event: %s", event)
+
+        if isinstance(event, ResponseOutputItemAddedEvent):
+            if isinstance(event.item, ResponseFunctionToolCall):
+                # OpenAI has tool calls as individual events
+                # while HA puts tool calls inside the assistant message.
+                # We turn them into individual assistant content for HA
+                # to ensure that tools are called as soon as possible.
+                yield {"role": "assistant"}
+                last_role = "assistant"
+                last_summary_index = None
+                current_tool_call = event.item
+            elif (
+                isinstance(event.item, ResponseOutputMessage)
+                or (
+                    isinstance(event.item, ResponseReasoningItem)
+                    and last_summary_index is not None
+                )  # Subsequent ResponseReasoningItem
+                or last_role != "assistant"
+            ):
+                yield {"role": "assistant"}
+                last_role = "assistant"
+                last_summary_index = None
+        elif isinstance(event, ResponseOutputItemDoneEvent):
+            if isinstance(event.item, ResponseReasoningItem):
+                yield {
+                    "native": ResponseReasoningItem(
+                        type="reasoning",
+                        id=event.item.id,
+                        summary=[],  # Remove summaries
+                        encrypted_content=event.item.encrypted_content,
+                    )
+                }
+                last_summary_index = len(event.item.summary) - 1
+            elif isinstance(event.item, ImageGenerationCall):
+                if last_summary_index is not None:
+                    yield {"role": "assistant"}
+                    last_role = "assistant"
+                    last_summary_index = None
+                yield {"native": event.item}
+                last_summary_index = -1  # Trigger new assistant message on next turn
+        elif isinstance(event, ResponseTextDeltaEvent):
+            data = event.delta
+            if data:
+                yield {"content": data}
+        elif isinstance(event, ResponseReasoningSummaryTextDeltaEvent):
+            # Servers can output several reasoning summaries
+            # in a single ResponseReasoningItem. We split them as separate
+            # AssistantContent messages. Only last of them will have
+            # the reasoning `native` field set.
+            if (
+                last_summary_index is not None
+                and event.summary_index != last_summary_index
+            ):
+                yield {"role": "assistant"}
+                last_role = "assistant"
+            last_summary_index = event.summary_index
+            yield {"thinking_content": event.delta}
+        elif isinstance(event, ResponseFunctionCallArgumentsDeltaEvent):
+            current_tool_call.arguments += event.delta
+        elif isinstance(event, ResponseFunctionCallArgumentsDoneEvent):
+            current_tool_call.status = "completed"
+            # The internal voice tools (stop_talking, follow_up) are handled
+            # by the conversation entity after the stream and are never
+            # registered in HA's global API registry. Marking them external
+            # keeps core's ChatLog from trying to execute them through
+            # llm_api.async_call_tool, which fails with
+            # 'Tool "stop_talking" not found' and records an error result.
+            yield {
+                "tool_calls": [
+                    llm.ToolInput(
+                        id=current_tool_call.call_id,
+                        tool_name=current_tool_call.name,
+                        tool_args=json.loads(current_tool_call.arguments),
+                        external=current_tool_call.name
+                        in (TOOL_NAME_STOP_TALKING, TOOL_NAME_FOLLOW_UP),
+                    )
+                ]
+            }
+        elif isinstance(event, ResponseCompletedEvent):
+            if event.response.usage is not None:
+                chat_log.async_trace(
+                    {
+                        "stats": {
+                            "input_tokens": event.response.usage.input_tokens,
+                            "output_tokens": event.response.usage.output_tokens,
+                        }
+                    }
+                )
+            # LiteLLM's Responses bridge (non-OpenAI models) reports a cut-off
+            # reply as response.completed with status "incomplete" and no
+            # incomplete_details, not as a response.incomplete event.
+            if event.response.status == "incomplete":
+                _raise_incomplete(event.response)
+        elif isinstance(event, ResponseIncompleteEvent):
+            if event.response.usage is not None:
+                chat_log.async_trace(
+                    {
+                        "stats": {
+                            "input_tokens": event.response.usage.input_tokens,
+                            "output_tokens": event.response.usage.output_tokens,
+                        }
+                    }
+                )
+            _raise_incomplete(event.response)
+        elif isinstance(event, ResponseFailedEvent):
+            if event.response.usage is not None:
+                chat_log.async_trace(
+                    {
+                        "stats": {
+                            "input_tokens": event.response.usage.input_tokens,
+                            "output_tokens": event.response.usage.output_tokens,
+                        }
+                    }
+                )
+            reason: str = "unknown reason"
+            if event.response.error is not None:
+                reason = event.response.error.message
+            raise HomeAssistantError(f"Endpoint response failed: {reason}")
+        elif isinstance(event, ResponseErrorEvent):
+            raise HomeAssistantError(f"Endpoint response error: {event.message}")
+
+
+class OpenAIBaseLLMEntity(Entity):
+    """Conversation agent for an OpenAI-shaped endpoint."""
+
+    _attr_has_entity_name = True
+    _attr_name: str | None = None
+
+    def __init__(self, entry: OpenAIConfigEntry, subentry: ConfigSubentry) -> None:
+        """Initialize the entity."""
+        self.entry = entry
+        self.subentry = subentry
+        # Set per request in _async_handle_chat_log; used by header rendering.
+        self._current_conversation_id: str | None = None
+        # Voice follow-up signal for the current turn: None (no opinion),
+        # True (follow_up tool called), False (stop_talking called). Read by
+        # conversation.py after the chat-log loop finishes.
+        self._voice_continue_signal: bool | None = None
+        self._attr_unique_id = subentry.subentry_id
+        self._attr_device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, subentry.subentry_id)},
+            name=subentry.title,
+            model=subentry.data.get(CONF_CHAT_MODEL, ""),
+            entry_type=dr.DeviceEntryType.SERVICE,
+        )
+
+    def _maybe_inject_context(
+        self,
+        messages: ResponseInputParam,
+        options: dict[str, Any],
+        user_input: conversation.ConversationInput | None,
+    ) -> ResponseInputParam:
+        """Insert rendered context as a message before the final user turn.
+
+        Only live request turns are injected -- the last item must be a user
+        message, so the middle of a tool loop is never disturbed. The
+        template renders with the requesting device's registry objects
+        (``device``, ``area``, ``floor``) and ``now()``; a broken template
+        raises instead of silently dropping the context.
+        """
+        role = options.get(CONF_CONTENT_INJECTION_METHOD, "off")
+        if role == "off" or not messages or messages[-1].get("role") != "user":
+            return messages
+
+        device_id = user_input.device_id if user_input else None
+        device = area = floor = None
+        if device_id:
+            device = dr.async_get(self.hass).async_get(device_id)
+            if device:
+                effective_area_id = dr.async_get_effective_area_id(self.hass, device)
+                if effective_area_id:
+                    area = ar.async_get(self.hass).async_get_area(effective_area_id)
+                    if area and area.floor_id:
+                        floor = fr.async_get(self.hass).async_get_floor(area.floor_id)
+
+        template_str = options.get(
+            CONF_CONTEXT_INJECTION_TEMPLATE, DEFAULT_CONTEXT_INJECTION_TEMPLATE
+        )
+        try:
+            rendered = template.Template(template_str, self.hass).async_render(
+                {"device": device, "area": area, "floor": floor},
+                parse_result=False,
+            )
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Failed to render context injection template: {err}"
+            ) from err
+
+        content = "\n\n".join([CONTENT_INJECTION_GUARD, rendered])
+        LOGGER.debug("Injecting context into the request as %s content", role)
+        messages.insert(
+            len(messages) - 1,
+            EasyInputMessageParam(type="message", role=role, content=content),
+        )
+        return messages
+
+    @staticmethod
+    def _parse_key_value_pairs(raw: Any) -> dict[str, str]:
+        """Parse a stored list of "key=value" strings into a dict.
+
+        Empty keys are dropped. A value may itself contain "=", so only the
+        first separator splits the pair; an item with no "=" is ignored.
+        """
+        pairs: dict[str, str] = {}
+        if not isinstance(raw, list):
+            return pairs
+        for item in raw:
+            if not isinstance(item, str) or "=" not in item:
+                continue
+            key, _, value = item.partition("=")
+            key = key.strip()
+            if key:
+                pairs[key] = value
+        return pairs
+
+    def _render_request_parameters(self, options: dict[str, Any]) -> dict[str, Any]:
+        """Render custom request-parameter values as typed Jinja templates.
+
+        parse_result=True so bool/int/dict literals survive as their types. A
+        broken template raises rather than sending a half-built body.
+        """
+        rendered: dict[str, Any] = {}
+        for key, value in self._parse_key_value_pairs(
+            options.get(CONF_REQUEST_PARAMETERS)
+        ).items():
+            try:
+                rendered[key] = template.Template(value, self.hass).async_render()
+            except Exception as err:
+                raise HomeAssistantError(
+                    f"Failed to render request parameter '{key}': {err}"
+                ) from err
+        return rendered
+
+    async def _render_custom_headers(self) -> dict[str, str]:
+        """Render entry-level custom HTTP headers per request.
+
+        Values may be Jinja templates with ``conversation_id`` in scope. A
+        template error logs a warning and sends an empty string for that header
+        rather than failing the whole request.
+        """
+        raw = self.entry.data.get(CONF_CUSTOM_HEADERS)
+        rendered: dict[str, str] = {}
+        for key, value in self._parse_key_value_pairs(raw).items():
+            if "{" not in value:
+                rendered[key] = value
+                continue
+            try:
+                result = template.Template(value, self.hass).async_render(
+                    {"conversation_id": self._current_conversation_id},
+                    parse_result=False,
+                )
+            except Exception as err:
+                LOGGER.warning("Error rendering custom header '%s': %s", key, err)
+                rendered[key] = ""
+            else:
+                rendered[key] = str(result)
+        return rendered
+
+    async def _async_handle_chat_log(  # noqa: C901
+        self,
+        chat_log: conversation.ChatLog,
+        structure_name: str | None = None,
+        structure: vol.Schema | None = None,
+        force_image: bool = False,
+        max_iterations: int | None = None,
+        user_input: conversation.ConversationInput | None = None,
+    ) -> None:
+        """Generate an answer for the chat log."""
+        options = self.subentry.data
+        # The hard cap lives here, not in the prompt: a profile may lower
+        # it for chatty agents; an explicit argument (ai_task) still wins.
+        # int() guards against float values saved by older builds' UI.
+        iteration_cap: int = int(
+            max_iterations
+            if max_iterations is not None
+            else options.get(CONF_MAX_TOOL_CALLS, MAX_TOOL_ITERATIONS)
+        )
+        self._current_conversation_id = chat_log.conversation_id
+
+        messages = _convert_content_to_param(chat_log.content)
+        messages = self._maybe_inject_context(messages, options, user_input)
+
+        model = options.get(CONF_CHAT_MODEL, "")
+        if not model:
+            raise HomeAssistantError(
+                "No chat model configured for this profile"
+            )
+        model_args = ResponseCreateParamsStreaming(
+            model=model,
+            input=messages,
+            max_output_tokens=options.get(CONF_MAX_TOKENS, RECOMMENDED_MAX_TOKENS),
+            user=chat_log.conversation_id,
+            # This layer keeps the whole history client-side and never asks a
+            # server to store responses; the only exception is image
+            # generation below, which continues by conversation id.
+            store=False,
+            stream=True,
+        )
+
+        # Reasoning effort is the only reasoning knob the shape offers:
+        # "default" — and the legacy "none" stored by early entries — sends
+        # nothing, so the server applies its own default. "off" explicitly
+        # sends effort "none" to disable thinking on models that support it.
+        # Vendor-only concepts (reasoning summaries, service tiers, prompt
+        # cache retention, hosted tools) are not part of the shape and are
+        # never sent.
+        effective_effort = options.get(CONF_REASONING_EFFORT, DEFAULT_REASONING_EFFORT)
+        if effective_effort == "none":
+            effective_effort = DEFAULT_REASONING_EFFORT
+        if effective_effort != DEFAULT_REASONING_EFFORT:
+            custom_reasoning: Reasoning = {
+                "effort": "none" if effective_effort == "off" else effective_effort
+            }
+            model_args["reasoning"] = custom_reasoning
+
+        if (
+            not model_args["model"].startswith("gpt-5")
+            or model_args.get("reasoning", {}).get("effort") == "none"
+        ):
+            # Only send sampling values the user changed. The defaults equal the
+            # API defaults, and reasoning models reject these parameters; behind a
+            # gateway alias (e.g. LiteLLM "openai-mid") the model name cannot tell
+            # us whether the model is one.
+            top_p = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
+            if top_p != RECOMMENDED_TOP_P:
+                model_args["top_p"] = top_p
+            temperature = options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE)
+            if temperature != RECOMMENDED_TEMPERATURE:
+                model_args["temperature"] = temperature
+
+        # Custom request parameters (per-profile): rendered values merged into
+        # the body via extra_body. Unset feature stores nothing and adds no key.
+        # ``metadata`` is a real Responses kwarg, so it is promoted to the top
+        # level (and merged with the session id below) rather than sent in the
+        # body where the SDK would ignore it.
+        if params := self._render_request_parameters(options):
+            user_metadata = params.pop("metadata", None)
+            if isinstance(user_metadata, dict):
+                model_args["metadata"] = {**model_args.get("metadata", {}), **user_metadata}  # type: ignore[typeddict-item]
+            if params:
+                model_args["extra_body"] = params  # type: ignore[typeddict-unknown-key]
+
+        # Session id (per-profile toggle): expose the HA conversation id as
+        # metadata.session_id, unless the user already set that key explicitly.
+        if options.get(CONF_PASS_SESSION_ID) and chat_log.conversation_id:
+            metadata = model_args.setdefault("metadata", {})  # type: ignore[typeddict-item]
+            metadata.setdefault("session_id", chat_log.conversation_id)
+
+        tools: list[ToolParam] = []
+        if chat_log.llm_api:
+            tools = [
+                _format_tool(tool, chat_log.llm_api.custom_serializer)
+                for tool in chat_log.llm_api.tools
+            ]
+
+        if force_image:
+            image_model = options.get(CONF_IMAGE_MODEL)
+            if not image_model:
+                raise HomeAssistantError(
+                    "No image generation model configured for this AI task agent"
+                )
+            image_tool = ImageGeneration(
+                type="image_generation",
+                model=image_model,
+                output_format="png",
+            )
+            if image_model not in ("gpt-image-1-mini", "gpt-image-2"):
+                image_tool["input_fidelity"] = "high"
+            tools.append(image_tool)
+            # Keep image state server-side so follow-up prompts can continue by
+            # conversation ID without resending the generated image data.
+            model_args["store"] = True
+            model_args["tool_choice"] = ToolChoiceTypesParam(type="image_generation")
+
+        # Voice-control internal tools, opt-in per profile (screen B toggles):
+        # silent responses expose stop_talking, follow-up exposes follow_up.
+        # Neither is registered globally; with no HA APIs enabled this list is
+        # all the model sees. Task entities never get them: generate_data has
+        # no voice flow to stop or follow up, and llama.cpp-class servers
+        # reject json_schema together with any tool -- sending these two to a
+        # structured task was enough to 400 the whole request.
+        internal_serializer = (
+            chat_log.llm_api.custom_serializer if chat_log.llm_api else None
+        )
+        if not isinstance(self, ai_task.AITaskEntity):
+            if options.get(CONF_ENABLE_SILENT_RESPONSES, True):
+                tools.append(_format_tool(StopTalkingTool(), internal_serializer))
+            if options.get(CONF_ENABLE_FOLLOW_UP, True):
+                tools.append(_format_tool(FollowUpTool(), internal_serializer))
+        if tools:
+            model_args["tools"] = tools
+            # Tell the model its tool budget up front: an agent that knows
+            # the ceiling can plan toward it instead of discovering it at the
+            # wall. Lives only in this request's input, never in the chat log.
+            # Merged into the leading system/developer message rather than sent
+            # as a second head item: templates that read only messages[0] for
+            # their instructions block (gpt-oss Harmony) silently drop later
+            # system messages, so a standalone budget message masks the real
+            # instructions. Appended after the persona, not prepended: identity
+            # keeps the primacy slot and the constraint lands at the attended
+            # tail, beside the tool definitions. Only without an instructions
+            # message to merge into does it get its own head item; other
+            # features (image generation) expect the user's message to stay
+            # last in `messages`.
+            budget_text = (
+                f"Tool budget: you may make at most {iteration_cap} "
+                "consecutive rounds of tool calls in this request; all tool "
+                "calls made in one reply count as one round. Plan "
+                "accordingly and give your final answer before reaching the "
+                "limit."
+            )
+            if messages and messages[0].get("role") in ("system", "developer"):
+                system_message = cast(EasyInputMessageParam, messages[0])
+                content = system_message["content"]
+                if isinstance(content, str):
+                    system_message["content"] = f"{content}\n\n{budget_text}"
+                else:
+                    content.append(
+                        ResponseInputTextParam(type="input_text", text=budget_text)
+                    )
+            else:
+                messages.insert(0, {"role": "system", "content": budget_text})
+
+        # Custom HTTP headers (entry-level), rendered per request with
+        # conversation_id in scope. Unset feature sends no extra_headers key.
+        if custom_headers := await self._render_custom_headers():
+            model_args["extra_headers"] = custom_headers  # type: ignore[typeddict-unknown-key]
+
+        last_content = chat_log.content[-1]
+
+        # Handle attachments by adding them to the last user message
+        if last_content.role == "user" and last_content.attachments:
+            files = await async_prepare_files_for_prompt(
+                self.hass,
+                [(a.path, a.mime_type) for a in last_content.attachments],
+            )
+            last_message = messages[-1]
+            assert (
+                last_message["type"] == "message"
+                and last_message["role"] == "user"
+                and isinstance(last_message["content"], str)
+            )
+            last_message["content"] = [
+                {"type": "input_text", "text": last_message["content"]},
+                *files,
+            ]
+
+        if structure and structure_name:
+            model_args["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": slugify(structure_name),
+                    "schema": _format_structured_output(structure, chat_log.llm_api),
+                    "strict": True,
+                },
+            }
+
+        client = self.entry.runtime_data
+
+        # "Think only on first turn": follow-up tool-loop requests in
+        # this turn explicitly disable thinking (effort "none", the same value
+        # the effort dropdown's "off" option sends) — regardless of whether a
+        # reasoning block was configured. A thinking-by-default server with the
+        # effort left at "default" is exactly the case this toggle exists for.
+        reasoning_only_first = options.get(CONF_REASONING_ONLY_FIRST, False)
+        # Snapshot of the configured reasoning, for the fail-open restore only.
+        configured_reasoning = model_args.get("reasoning")
+        followup_override_active = False
+        # Once the backend rejects the disable we stop trying it for this turn.
+        followup_override_rejected = False
+
+        # To prevent infinite loops, we limit the number of iterations
+        for _iteration in range(iteration_cap):
+            if (
+                reasoning_only_first
+                and _iteration > 0
+                and not followup_override_active
+                and not followup_override_rejected
+            ):
+                # Disable reasoning on follow-up requests after tool results.
+                model_args["reasoning"] = {"effort": "none"}
+                followup_override_active = True
+
+            try:
+                stream = await client.responses.create(**model_args)
+
+                content_stream = chat_log.async_add_delta_content_stream(
+                    self.entity_id,
+                    _transform_stream(chat_log, stream),
+                )
+                turn_messages = [
+                    content async for content in content_stream
+                ]
+                messages.extend(_convert_content_to_param(turn_messages))
+            except openai.BadRequestError as err:
+                # Fail-open: a backend that rejects the follow-up reasoning
+                # override (e.g. "reasoning.effort not supported") retries once
+                # without it so the conversation continues normally, and stops
+                # trying to disable reasoning for the rest of this turn.
+                if followup_override_active:
+                    LOGGER.warning(
+                        "Backend rejected reasoning disabled on follow-up"
+                        " request, retrying without the override: %s",
+                        err,
+                    )
+                    if configured_reasoning is not None:
+                        model_args["reasoning"] = configured_reasoning
+                    else:
+                        model_args.pop("reasoning", None)
+                    followup_override_active = False
+                    followup_override_rejected = True
+                    continue
+                LOGGER.error("Error talking to the endpoint: %s", err)
+                raise HomeAssistantError("Error talking to the endpoint") from err
+            except openai.RateLimitError as err:
+                LOGGER.error("Rate limited by the endpoint: %s", err)
+                raise HomeAssistantError("Rate limited or insufficient funds") from err
+            except openai.OpenAIError as err:
+                if (
+                    isinstance(err, openai.APIError)
+                    and err.type == "insufficient_quota"
+                ):
+                    LOGGER.error("Insufficient quota at the endpoint: %s", err)
+                    raise HomeAssistantError("Insufficient quota at the endpoint") from err
+                LOGGER.error("Error talking to the endpoint: %s", err)
+                raise HomeAssistantError("Error talking to the endpoint") from err
+
+            # The model asked to stop talking: acknowledge the call with a
+            # success result like built-in tools, then end the turn now -- do
+            # not run further tools or make another model request. We append an
+            # empty assistant message so the chat log ends on AssistantContent
+            # (core requires this) and speech is empty, mirroring how an empty
+            # reply is handled elsewhere.
+            stop_call = next(
+                (
+                    tc
+                    for content in turn_messages
+                    if isinstance(content, conversation.AssistantContent)
+                    and content.tool_calls
+                    for tc in content.tool_calls
+                    if tc.tool_name == TOOL_NAME_STOP_TALKING
+                ),
+                None,
+            )
+            if stop_call is not None:
+                chat_log.content.append(
+                    conversation.ToolResultContent(
+                        agent_id=self.entity_id,
+                        tool_call_id=stop_call.id,
+                        tool_name=TOOL_NAME_STOP_TALKING,
+                        result=llm.ToolResult(data={}),
+                    )
+                )
+                chat_log.content.append(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
+                self._voice_continue_signal = False
+                break
+
+            follow_call = next(
+                (
+                    tc
+                    for content in turn_messages
+                    if isinstance(content, conversation.AssistantContent)
+                    and content.tool_calls
+                    for tc in content.tool_calls
+                    if tc.tool_name == TOOL_NAME_FOLLOW_UP
+                ),
+                None,
+            )
+            if follow_call is not None:
+                # The spoken answer is already merged into the chat log by the
+                # stream; acknowledge the tool call and signal the voice layer
+                # to keep the microphone open for the user's reply.
+                #
+                # Redundant-call escape hatch: if the answer itself ends with
+                # a question, core's ends-with heuristic already keeps the mic
+                # open and the call adds nothing. The signal stays True either
+                # way -- the empty assistant message appended below would hide
+                # the question from core -- but a redundant call is logged as
+                # a no-op instead of a follow-up request.
+                answer = next(
+                    (
+                        content.content
+                        for content in reversed(turn_messages)
+                        if isinstance(content, conversation.AssistantContent)
+                        and content.content
+                    ),
+                    "",
+                )
+                redundant = answer.rstrip().endswith(QUESTION_SUFFIXES)
+                chat_log.content.append(
+                    conversation.ToolResultContent(
+                        agent_id=self.entity_id,
+                        tool_call_id=follow_call.id,
+                        tool_name=TOOL_NAME_FOLLOW_UP,
+                        result=llm.ToolResult(data={}),
+                    )
+                )
+                chat_log.content.append(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
+                self._voice_continue_signal = True
+                if redundant:
+                    LOGGER.debug(
+                        "follow_up called on a question-ended answer: mic stays "
+                        "open from the question itself, tool signal nullified"
+                    )
+                break
+
+            if not chat_log.unresponded_tool_results:
+                break
+        else:
+            # Loop exhausted without a final answer: the model kept asking
+            # for tools. Rather than speaking for it, give it one last
+            # tool-free request and let it report the stop in its own words.
+            LOGGER.warning(
+                "Reached the tool call limit (%d) for %s, asking for a final answer",
+                iteration_cap,
+                self.entity_id,
+            )
+            final_args = {
+                key: value
+                for key, value in model_args.items()
+                if key not in ("tools", "tool_choice")
+            }
+            final_args["input"] = messages + [
+                {
+                    "role": "user",
+                    "content": (
+                        f"You have reached the limit of {iteration_cap} "
+                        "consecutive rounds of tool calls for this request "
+                        "and cannot call any more. Answer the user now in "
+                        "your own words, briefly explaining that you stopped "
+                        "because of the tool limit."
+                    ),
+                }
+            ]
+            try:
+                stream = await client.responses.create(**final_args)
+                async for _ in chat_log.async_add_delta_content_stream(
+                    self.entity_id,
+                    _transform_stream(chat_log, stream),
+                ):
+                    pass
+            except openai.OpenAIError as err:
+                # The graceful exit failed: fall back to a plain notice so the
+                # turn still ends on an assistant message.
+                LOGGER.error("Final tool-limit answer failed: %s", err)
+                chat_log.content.append(
+                    conversation.AssistantContent(
+                        agent_id=self.entity_id,
+                        content=(
+                            "I've reached the tool-call limit for this request "
+                            "and stopped here."
+                        ),
+                    )
+                )
+
+
+async def async_prepare_files_for_prompt(
+    hass: HomeAssistant, files: list[tuple[Path, str | None]]
+) -> ResponseInputMessageContentListParam:
+    """Append files to a prompt.
+
+    Caller needs to ensure that the files are allowed.
+    """
+
+    def append_files_to_content() -> ResponseInputMessageContentListParam:
+        content: ResponseInputMessageContentListParam = []
+
+        for file_path, mime_type in files:
+            if not file_path.exists():
+                raise HomeAssistantError(f"`{file_path}` does not exist")
+
+            if mime_type is None:
+                mime_type = guess_file_type(file_path)[0]
+
+            if not mime_type or not mime_type.startswith(("image/", "application/pdf")):
+                raise HomeAssistantError(
+                    "Only images and PDF are supported by the OpenAI API,"
+                    f"`{file_path}` is not an image file or PDF"
+                )
+
+            base64_file = base64.b64encode(file_path.read_bytes()).decode("utf-8")
+
+            if mime_type.startswith("image/"):
+                content.append(
+                    ResponseInputImageParam(
+                        type="input_image",
+                        image_url=f"data:{mime_type};base64,{base64_file}",
+                        detail="auto",
+                    )
+                )
+            elif mime_type.startswith("application/pdf"):
+                content.append(
+                    ResponseInputFileParam(
+                        type="input_file",
+                        filename=str(file_path),
+                        file_data=f"data:{mime_type};base64,{base64_file}",
+                    )
+                )
+
+        return content
+
+    return await hass.async_add_executor_job(append_files_to_content)

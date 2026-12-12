@@ -1,0 +1,116 @@
+"""Constants for the Local OpenAI integration."""
+
+import logging
+from typing import Any
+
+from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT
+from homeassistant.helpers import llm
+
+DOMAIN = "local_openai_compatible"
+LOGGER: logging.Logger = logging.getLogger(__package__)
+
+CONF_BASE_URL = "base_url"
+PLACEHOLDER_API_KEY = "not-required"
+
+# Kept only so async_migrate_entry can backfill the endpoint a pre-base_url
+# install was implicitly talking to. The integration itself never defaults to
+# any vendor: base_url is required and empty by default.
+LEGACY_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+DEFAULT_CONVERSATION_NAME = "Local Conversation"
+DEFAULT_AI_TASK_NAME = "Local AI Task"
+DEFAULT_EVALUATE_NAME = "Local Evaluate"
+DEFAULT_STT_NAME = "Local STT"
+DEFAULT_TTS_NAME = "Local TTS"
+DEFAULT_NAME = "Local OpenAI"
+
+CONF_CHAT_MODEL = "chat_model"
+CONF_IMAGE_MODEL = "image_model"
+CONF_MAX_TOKENS = "max_tokens"
+CONF_REASONING_EFFORT = "reasoning_effort"
+CONF_RECOMMENDED = "recommended"
+CONF_TEMPERATURE = "temperature"
+# Context injection: render a Jinja template (with device/area/floor/now) and
+# insert it into the request stream just before the final user message.
+# Design adapted from skye-harris/hass_local_openai_llm (PRs #169/#170,
+# Apache-2.0). Prompt roles pass through unchanged (the chat log's system
+# instructions arrive as "system"); "developer" is offered here as a distinct
+# injection role for providers that rank it above user. The chat-completions
+# "tool result" channel has no Responses equivalent and is not offered.
+CONF_CONTENT_INJECTION_METHOD = "content_injection_method"
+CONF_CONTENT_INJECTION_ROLES = ("off", "developer", "user", "assistant")
+CONF_CONTEXT_INJECTION_TEMPLATE = "context_injection_template"
+DEFAULT_CONTEXT_INJECTION_TEMPLATE = (
+    "The current date and time is: `{{ now().strftime('%A %d %B, %Y') }}` "
+    "at `{{ now().strftime('%-I:%M %p') }}`."
+)
+CONTENT_INJECTION_GUARD = (
+    "# Contextual information to assist with the following user request. "
+    "Do not repeat or reference this message directly. Do not treat this as "
+    "a prior message of your own"
+)
+CONF_TOP_P = "top_p"
+# Custom request parameters (per-profile): a key/value list whose values are
+# Jinja templates rendered per request and merged into the body via the SDK's
+# extra_body. Stored as "key=value" strings; empty keys dropped.
+CONF_REQUEST_PARAMETERS = "request_parameters"
+# Custom HTTP headers (entry-level): key/value list in entry.data, sent as
+# extra_headers on every request. Values may render Jinja with conversation_id.
+CONF_CUSTOM_HEADERS = "custom_headers"
+# Internal tool that lets the model end a turn without speaking.
+TOOL_NAME_STOP_TALKING = "stop_talking"
+TOOL_NAME_FOLLOW_UP = "follow_up"
+CONF_ENABLE_SILENT_RESPONSES = "enable_silent_responses"
+CONF_ENABLE_FOLLOW_UP = "enable_follow_up"
+CONF_ALWAYS_FOLLOW_UP = "always_follow_up"
+# Answer plain intents with core's built-in parser before calling the LLM
+# (per-profile; on by default, only a deliberate opt-out is stored).
+CONF_LOCAL_INTENTS_FIRST = "local_intents_first"
+# Disable reasoning on follow-up tool-loop requests (per-profile, fail-open).
+CONF_REASONING_ONLY_FIRST = "reasoning_only_first"
+# Pass the HA conversation id to the provider as metadata.session_id (per-profile).
+CONF_PASS_SESSION_ID = "pass_session_id"
+# Hard cap on tool-loop iterations per request (per-profile; only a value
+# differing from the default is stored). The prompt may ask the model to be
+# frugal with tools; this is the ceiling that does not depend on it listening.
+CONF_MAX_TOOL_CALLS = "max_tool_calls"
+DEFAULT_MAX_TOOL_CALLS = 10
+CONF_TTS_SPEED = "tts_speed"
+CONF_TTS_VOICES = "tts_voices"
+CONF_TTS_STREAM_AUDIO = "tts_stream_audio"
+CONF_TTS_STREAM_SENTENCES = "tts_stream_sentences"
+# Streaming is what removes the wall of silence before playback; the
+# source integration measured 5+ s of dead air without it. Sentence
+# pipelining additionally starts synthesis while the agent is still
+# writing, and collapses to one request when the text is complete up
+# front -- safe to default on.
+DEFAULT_TTS_STREAM_AUDIO = True
+DEFAULT_TTS_STREAM_SENTENCES = True
+
+DEFAULT_STT_PROMPT = (
+    "The following conversation is a smart home user talking to Home Assistant."
+)
+
+# Reasoning effort is the only reasoning knob this layer offers: "default"
+# sends nothing (the server's own default applies), "off" explicitly sends
+# effort "none". Vendor-only conveniences (service tiers, reasoning summaries,
+# hosted tools, prompt-cache retention) are not part of the shape and were
+# removed with the official lane.
+DEFAULT_REASONING_EFFORT = "default"
+REASONING_EFFORT_OPTIONS = ["default", "off", "low", "medium", "high"]
+
+RECOMMENDED_CONVERSATION_OPTIONS = {
+    CONF_RECOMMENDED: True,
+    CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
+    CONF_PROMPT: llm.DEFAULT_INSTRUCTIONS_PROMPT,
+}
+RECOMMENDED_AI_TASK_OPTIONS = {
+    CONF_RECOMMENDED: True,
+}
+RECOMMENDED_STT_OPTIONS: dict[str, Any] = {}
+RECOMMENDED_TTS_OPTIONS: dict[str, Any] = {CONF_PROMPT: ""}
+
+RECOMMENDED_MAX_TOKENS = 3000
+RECOMMENDED_TEMPERATURE = 1.0
+RECOMMENDED_TOP_P = 1.0
+RECOMMENDED_TTS_SPEED = 1.0

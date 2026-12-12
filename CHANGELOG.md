@@ -1,0 +1,24 @@
+# Changelog
+
+Versions match `custom_components/local_openai_compatible/manifest.json` and the `v*` release
+tags.
+
+## 0.1.0 — unreleased
+
+First release of the standalone repository: a layer that speaks the OpenAI Responses API
+**shape** against any compatible endpoint — LiteLLM, vLLM, llama.cpp, your own gateway —
+and no vendor conventions.
+
+- Conversation agent, AI Task, STT and TTS entities; model discovery from the endpoint
+  itself (`/v1/models` filtered by capability, `/v1/audio/voices` for speakers)
+- Reasoning effort as a single knob (server default sends nothing; off sends
+  `effort: none`; levels pass through). No model-name checks anywhere: nothing is
+  offered or withheld based on a name prefix.
+- No default endpoint or model: `base_url` is required (field description shows the
+  `http://host:port/v1` shape); model fields preselect only from what the endpoint
+  advertises.
+- Per-profile request parameters, custom headers, session-id metadata, context injection,
+  tool-call budget, local-intents-first, `stop_talking`/`follow_up` voice controls,
+  sentence-pipelined streaming TTS, decision-model evaluation entities.
+- Config entries written by earlier builds migrate automatically (entry minor 9:
+  `api_mode` and the removed OpenAI-only option keys are dropped).

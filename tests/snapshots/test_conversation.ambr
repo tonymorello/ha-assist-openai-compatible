@@ -1,0 +1,35 @@
+# serializer version: 1
+# name: test_model_args[subentry_options0]
+  dict({
+    'max_output_tokens': 3000,
+    'model': 'gpt-5.6-sol',
+    'store': False,
+    'stream': True,
+    'tools': list([
+      dict({
+        'description': 'Call this tool by itself if the user has requested that you stop talking, when you choose to stay silent, or in situations where you are instructed to not respond.',
+        'name': 'stop_talking',
+        'parameters': dict({
+          'additionalProperties': False,
+          'properties': dict({
+          }),
+          'type': 'object',
+        }),
+        'strict': False,
+        'type': 'function',
+      }),
+      dict({
+        'description': "Call this as your last action when your answer ends WITHOUT a question mark but you want the user's reply — e.g. you stated something they might correct, confirm, or build on. Without this call the microphone closes and the user must use the wake word again. If your answer ends in a question the mic stays open on its own; call this only when it does not.",
+        'name': 'follow_up',
+        'parameters': dict({
+          'additionalProperties': False,
+          'properties': dict({
+          }),
+          'type': 'object',
+        }),
+        'strict': False,
+        'type': 'function',
+      }),
+    ]),
+  })
+# ---

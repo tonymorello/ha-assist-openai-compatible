@@ -1,0 +1,1081 @@
+"""Config flow for the Local OpenAI integration."""
+
+import json
+import logging
+from collections.abc import Mapping
+from typing import Any, override
+
+import openai
+import voluptuous as vol
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
+)
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_LLM_HASS_API,
+    CONF_NAME,
+    CONF_PROMPT,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import llm
+from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    NumberSelector,
+    NumberSelectorConfig,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TemplateSelector,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+from homeassistant.helpers.typing import VolDictType
+
+from .const import (
+    CONF_ALWAYS_FOLLOW_UP,
+    CONF_BASE_URL,
+    CONF_CHAT_MODEL,
+    CONF_CONTENT_INJECTION_METHOD,
+    CONF_CONTENT_INJECTION_ROLES,
+    CONF_CONTEXT_INJECTION_TEMPLATE,
+    CONF_CUSTOM_HEADERS,
+    CONF_ENABLE_FOLLOW_UP,
+    CONF_ENABLE_SILENT_RESPONSES,
+    CONF_IMAGE_MODEL,
+    CONF_LOCAL_INTENTS_FIRST,
+    CONF_MAX_TOKENS,
+    CONF_MAX_TOOL_CALLS,
+    DEFAULT_MAX_TOOL_CALLS,
+    CONF_PASS_SESSION_ID,
+    CONF_REASONING_EFFORT,
+    CONF_REASONING_ONLY_FIRST,
+    CONF_RECOMMENDED,
+    CONF_REQUEST_PARAMETERS,
+    CONF_TEMPERATURE,
+    CONF_TOP_P,
+    CONF_TTS_SPEED,
+    CONF_TTS_STREAM_AUDIO,
+    CONF_TTS_STREAM_SENTENCES,
+    CONF_TTS_VOICES,
+    DEFAULT_AI_TASK_NAME,
+    DEFAULT_CONTEXT_INJECTION_TEMPLATE,
+    DEFAULT_CONVERSATION_NAME,
+    DEFAULT_EVALUATE_NAME,
+    DEFAULT_REASONING_EFFORT,
+    DEFAULT_STT_NAME,
+    DEFAULT_STT_PROMPT,
+    DEFAULT_TTS_NAME,
+    DEFAULT_TTS_STREAM_AUDIO,
+    DEFAULT_TTS_STREAM_SENTENCES,
+    DOMAIN,
+    PLACEHOLDER_API_KEY,
+    REASONING_EFFORT_OPTIONS,
+    RECOMMENDED_AI_TASK_OPTIONS,
+    RECOMMENDED_CONVERSATION_OPTIONS,
+    RECOMMENDED_MAX_TOKENS,
+    RECOMMENDED_STT_OPTIONS,
+    RECOMMENDED_TEMPERATURE,
+    RECOMMENDED_TOP_P,
+    RECOMMENDED_TTS_OPTIONS,
+    RECOMMENDED_TTS_SPEED,
+)
+from .model_list import (
+    async_fetch_audio_model_ids,
+    async_fetch_decision_model_ids,
+    async_fetch_image_model_ids,
+    async_fetch_model_ids,
+    async_fetch_transcription_model_ids,
+    default_model,
+    model_field,
+)
+from .url_util import (
+    CredentialsInBaseURL,
+    InvalidBaseURL,
+    normalize_base_url,
+    title_from_base_url,
+)
+from .voice_list import async_fetch_voices
+
+_LOGGER = logging.getLogger(__name__)
+
+STEP_REAUTH_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_BASE_URL): str,
+        vol.Optional(CONF_API_KEY, default=""): str,
+    }
+)
+
+# The user step additionally names the provider, since there is one entry per
+# server and the host alone is a poor label. Reauth deliberately reuses the
+# schema *without* the name: that step writes its input straight back into
+# entry.data via data_updates, so a name field there would persist the title
+# as connection data on every key rotation. Custom headers are likewise kept
+# off reauth -- they are per-provider request metadata, not credentials, and
+# reauth writing them back would clobber them whenever a key is rotated.
+# base_url has no default: this layer talks to any OpenAI-shaped endpoint and
+# assumes no vendor. The field description carries an example shape instead.
+STEP_USER_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_NAME, default=""): str,
+        vol.Required(CONF_BASE_URL): str,
+        vol.Optional(CONF_API_KEY, default=""): str,
+        # Entry-level HTTP headers sent on every request. Values may be Jinja
+        # templates with conversation_id in scope; rendered per request.
+        # A local multiline text field, one "key=value" per line: registry
+        # labels are global objects shared with unrelated entities, which does
+        # not fit per-provider connection data. Stored as the same list of
+        # "key=value" strings the runtime parser reads.
+        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
+            TextSelectorConfig(multiline=True)
+        ),
+    }
+)
+
+# The reconfigure step mirrors the create step's fields but never asks for a
+# name (the title is the entry, not connection data) and only offers the fields
+# worth changing.
+STEP_RECONFIGURE_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_BASE_URL): str,
+        vol.Optional(CONF_API_KEY, default=""): str,
+        # Same local multiline field as the create step (see there).
+        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
+            TextSelectorConfig(multiline=True)
+        ),
+    }
+)
+
+
+def normalize_key_value_pairs(raw: Any) -> list[str]:
+    """Normalize multiline 'key=value' form input to the stored pair list.
+
+    Shared by the custom-headers and request-parameters fields: the
+    multiline text field yields one string holding a "key=value" pair per
+    line; a list (older label-based config, tests) passes through. Blank
+    lines are dropped; items without "=" are kept and ignored at request
+    time by the runtime parser.
+    """
+    if isinstance(raw, str):
+        lines = raw.splitlines()
+    elif isinstance(raw, list):
+        lines = [item for item in raw if isinstance(item, str)]
+    else:
+        return []
+    return [line.strip() for line in lines if line.strip()]
+
+
+normalize_custom_headers = normalize_key_value_pairs
+
+
+async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
+    """Validate the user input allows us to connect.
+
+    Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
+    """
+    data[CONF_BASE_URL] = normalize_base_url(data[CONF_BASE_URL])
+    client = openai.AsyncOpenAI(
+        api_key=data.get(CONF_API_KEY) or PLACEHOLDER_API_KEY,
+        base_url=data[CONF_BASE_URL],
+        http_client=get_async_client(hass),
+    )
+    await client.models.list(timeout=10.0)
+
+
+class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for Local OpenAI."""
+
+    VERSION = 2
+    MINOR_VERSION = 9
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the initial step."""
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            # Store headers as the pair list the runtime reads, whatever the
+            # form submitted (multiline text, or a list from an older flow).
+            if CONF_CUSTOM_HEADERS in user_input:
+                user_input[CONF_CUSTOM_HEADERS] = normalize_custom_headers(
+                    user_input[CONF_CUSTOM_HEADERS]
+                )
+            # Deliberately no _async_abort_entries_match(): one entry per
+            # provider-side key, or a second entry against the same server kept
+            # for a different purpose, are legitimate setups. Duplicate entries
+            # are the user's call to make.
+            try:
+                await validate_input(self.hass, user_input)
+            except CredentialsInBaseURL:
+                errors["base"] = "credentials_in_url"
+            except InvalidBaseURL:
+                errors["base"] = "invalid_base_url"
+            except openai.APIConnectionError:
+                errors["base"] = "cannot_connect"
+            except openai.AuthenticationError:
+                errors["base"] = "invalid_auth"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                if self.source == SOURCE_REAUTH:
+                    return self.async_update_reload_and_abort(
+                        self._get_reauth_entry(), data_updates=user_input
+                    )
+                name = (user_input.pop(CONF_NAME, "") or "").strip()
+                # "Off stores nothing": an empty header list is not persisted,
+                # so the entry only ever records headers that are actually set.
+                if not user_input.get(CONF_CUSTOM_HEADERS):
+                    user_input.pop(CONF_CUSTOM_HEADERS, None)
+                return self.async_create_entry(
+                    title=name or title_from_base_url(user_input[CONF_BASE_URL]),
+                    data=user_input,
+                )
+
+        # A failed submit re-renders the form with what was typed, not an
+        # empty shell: the normalized header list must go back into the
+        # multiline field as the text the user actually entered.
+        suggested = user_input
+        if suggested is not None and suggested.get(CONF_CUSTOM_HEADERS):
+            suggested = {
+                **suggested,
+                CONF_CUSTOM_HEADERS: "\n".join(suggested[CONF_CUSTOM_HEADERS]),
+            }
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA, suggested
+            ),
+            errors=errors,
+            description_placeholders={
+                "instructions_url": "https://github.com/tonymorello/ha-local-openai#configuration",
+            },
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Allow editing the endpoint after an entry is created.
+
+        Reuses the same validation as the entry flow: only base_url, api_key
+        (optional; a blank value keeps the entry's current key) and custom
+        headers are offered.
+        """
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            data_updates = dict(user_input)
+            if CONF_CUSTOM_HEADERS in data_updates:
+                data_updates[CONF_CUSTOM_HEADERS] = normalize_custom_headers(
+                    data_updates[CONF_CUSTOM_HEADERS]
+                )
+            else:
+                # Field omitted == the user cleared the header field: the browser
+                # resubmits whatever the form displayed, and empty text arrives
+                # as an omitted field. Write [] so the partial update overwrites
+                # the stored list; leaving the key absent would preserve it.
+                # The runtime treats [] and absent identically (normalize -> empty).
+                data_updates[CONF_CUSTOM_HEADERS] = []
+            # A blank api_key means "keep what's already there".
+            if not data_updates.get(CONF_API_KEY):
+                data_updates.pop(CONF_API_KEY, None)
+            try:
+                data_updates[CONF_BASE_URL] = normalize_base_url(
+                    data_updates[CONF_BASE_URL]
+                )
+                # A blank key means "keep the stored one", so validation must
+                # use it: checking against the placeholder would report
+                # invalid_auth for any server that requires authentication,
+                # contradicting the field's own help text. Normalize in place
+                # first so the stored data keeps the validated URL.
+                validate_data = dict(data_updates)
+                if not validate_data.get(CONF_API_KEY):
+                    validate_data[CONF_API_KEY] = entry.data.get(CONF_API_KEY, "")
+                await validate_input(self.hass, validate_data)
+            except CredentialsInBaseURL:
+                errors["base"] = "credentials_in_url"
+            except InvalidBaseURL:
+                errors["base"] = "invalid_base_url"
+            except openai.APIConnectionError:
+                errors["base"] = "cannot_connect"
+            except openai.AuthenticationError:
+                errors["base"] = "invalid_auth"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates=data_updates,
+                )
+
+        suggested = {
+            CONF_BASE_URL: entry.data.get(CONF_BASE_URL, ""),
+            CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+        }
+        if entry.data.get(CONF_CUSTOM_HEADERS):
+            # Prefill the multiline field from the stored pair list.
+            suggested[CONF_CUSTOM_HEADERS] = "\n".join(
+                entry.data[CONF_CUSTOM_HEADERS]
+            )
+        if user_input is not None:
+            # A failed validation must re-show what was typed, not the stored
+            # connection data: a rejected key or URL returning as the old
+            # value reads like the edit was never made. An empty key still
+            # falls back to the stored one -- blank means "keep as is" (see
+            # the user_input branch above).
+            suggested[CONF_BASE_URL] = user_input.get(
+                CONF_BASE_URL, suggested[CONF_BASE_URL]
+            )
+            suggested[CONF_API_KEY] = (
+                user_input.get(CONF_API_KEY) or suggested[CONF_API_KEY]
+            )
+            if CONF_CUSTOM_HEADERS in user_input:
+                # The stored shape is the pair list, the field wants text;
+                # normalize first so either shape re-renders correctly.
+                suggested[CONF_CUSTOM_HEADERS] = "\n".join(
+                    normalize_key_value_pairs(user_input[CONF_CUSTOM_HEADERS])
+                )
+            else:
+                # HA strips empty text fields from the submit, and what the
+                # form displayed is what the browser sends back -- so an
+                # omitted header field means the user deliberately cleared
+                # it. Re-showing the stored headers after that reads as the
+                # deletion being ignored, and it would be: the success path
+                # treats this same omission as clearing (see the user_input
+                # branch above).
+                suggested[CONF_CUSTOM_HEADERS] = ""
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_RECONFIGURE_DATA_SCHEMA, suggested
+            ),
+            errors=errors,
+            description_placeholders={
+                "instructions_url": "https://github.com/tonymorello/ha-local-openai#configuration",
+            },
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Perform reauth upon an API authentication error."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Dialog that informs the user that reauth is required."""
+        if not user_input:
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=self.add_suggested_values_to_schema(
+                    STEP_REAUTH_DATA_SCHEMA, self._get_reauth_entry().data
+                ),
+            )
+
+        return await self.async_step_user(user_input)
+
+    @classmethod
+    @callback
+    @override
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return subentries supported by this integration."""
+        return {
+            "conversation": OpenAISubentryFlowHandler,
+            "ai_task_data": OpenAISubentryFlowHandler,
+            "stt": OpenAISubentrySTTFlowHandler,
+            "tts": OpenAISubentryTTSFlowHandler,
+            "ai_task_evaluate": OpenAISubentryEvaluateFlowHandler,
+        }
+
+
+class OpenAISubentryFlowHandler(ConfigSubentryFlow):
+    """Flow for managing agent subentries."""
+
+    options: dict[str, Any]
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == "user"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a subentry."""
+        if self._subentry_type == "ai_task_data":
+            self.options = RECOMMENDED_AI_TASK_OPTIONS.copy()
+        else:
+            self.options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
+        # Start a new endpoint with "recommended" unticked. Ticked (upstream's
+        # default) creates the subentry straight from this first step, which
+        # silently pins a model the flow never showed. Unticked, the next step
+        # asks which model to use -- picked from what the endpoint advertises.
+        # Reconfigure is untouched: it keeps whatever the subentry was saved
+        # with, via async_step_reconfigure.
+        self.options[CONF_RECOMMENDED] = False
+        return await self.async_step_init()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle reconfiguration of a subentry."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init()
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage initial options."""
+        # abort if entry is not loaded
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        options = self.options
+
+        hass_apis: list[SelectOptionDict] = [
+            SelectOptionDict(
+                label=api.name,
+                value=api.id,
+            )
+            for api in llm.async_get_apis(self.hass)
+        ]
+        if suggested_llm_apis := options.get(CONF_LLM_HASS_API):
+            if isinstance(suggested_llm_apis, str):
+                suggested_llm_apis = [suggested_llm_apis]
+            valid_apis = {api.id for api in llm.async_get_apis(self.hass)}
+            options[CONF_LLM_HASS_API] = [
+                api for api in suggested_llm_apis if api in valid_apis
+            ]
+
+        step_schema: VolDictType = {}
+
+        if self._is_new:
+            if self._subentry_type == "ai_task_data":
+                default_name = DEFAULT_AI_TASK_NAME
+            else:
+                default_name = DEFAULT_CONVERSATION_NAME
+            step_schema[vol.Required(CONF_NAME, default=default_name)] = str
+
+        if self._subentry_type == "conversation":
+            step_schema.update(
+                {
+                    vol.Optional(
+                        CONF_PROMPT,
+                        description={
+                            "suggested_value": options.get(
+                                CONF_PROMPT, llm.DEFAULT_INSTRUCTIONS_PROMPT
+                            )
+                        },
+                    ): TemplateSelector(),
+                    vol.Optional(CONF_LLM_HASS_API): SelectSelector(
+                        SelectSelectorConfig(options=hass_apis, multiple=True)
+                    ),
+                }
+            )
+
+        # The model belongs on the first screen. Picking one is the entire
+        # point of adding an endpoint: the dropdown lists what the endpoint
+        # actually serves (or accepts a typed name when it lists nothing), and
+        # entity.py reads CONF_CHAT_MODEL regardless of the recommended flag,
+        # so a model chosen here takes effect on either path.
+        model_ids = await async_fetch_model_ids(self._get_entry().runtime_data)
+        step_schema[
+            vol.Optional(CONF_CHAT_MODEL, default=default_model(model_ids))
+        ] = model_field(model_ids)
+
+        step_schema[
+            vol.Required(CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False))
+        ] = bool
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            if user_input.get(CONF_LLM_HASS_API) is None:
+                user_input.pop(CONF_LLM_HASS_API, None)
+
+            # Merge before validating: a step that re-renders after an error
+            # suggests from `options`, so an unmerged submit reappears as
+            # defaults -- the rejected model, the typed name, and the prompt
+            # would all vanish. Merging first makes the error path show
+            # exactly what was submitted; the create/update paths below read
+            # user_input directly and are unaffected.
+            options.update(user_input)
+            # Clearing all APIs submits no key at all (HA drops empty
+            # multi-selects); the previously stored list must go with it.
+            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
+                options.pop(CONF_LLM_HASS_API)
+
+            if not errors:
+                if user_input[CONF_RECOMMENDED]:
+                    if self._is_new:
+                        return self.async_create_entry(
+                            title=user_input.pop(CONF_NAME),
+                            data=user_input,
+                        )
+                    return self.async_update_and_abort(
+                        self._get_entry(),
+                        self._get_reconfigure_subentry(),
+                        data=user_input,
+                    )
+
+                return await self.async_step_additional()
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), options
+            ),
+            errors=errors,
+        )
+
+    async def async_step_additional(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage additional options."""
+        options = self.options
+        errors: dict[str, str] = {}
+
+        step_schema: VolDictType = {
+            # CONF_CHAT_MODEL is asked on the init step, so that it is
+            # reachable without unticking "recommended" first.
+            vol.Optional(
+                CONF_MAX_TOKENS,
+                default=RECOMMENDED_MAX_TOKENS,
+            ): int,
+            vol.Optional(
+                CONF_TOP_P,
+                default=RECOMMENDED_TOP_P,
+            ): NumberSelector(NumberSelectorConfig(min=0, max=1, step=0.05)),
+            vol.Optional(
+                CONF_TEMPERATURE,
+                default=RECOMMENDED_TEMPERATURE,
+            ): NumberSelector(NumberSelectorConfig(min=0, max=2, step=0.05)),
+        }
+
+        if self._subentry_type == "conversation":
+            # Context injection only makes sense for a live agent: the
+            # template is rendered per request and inserted just before the
+            # final user message.
+            step_schema.update(
+                {
+                    vol.Optional(
+                        CONF_CONTENT_INJECTION_METHOD, default="off"
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(CONF_CONTENT_INJECTION_ROLES),
+                            mode=SelectSelectorMode.DROPDOWN,
+                            translation_key=CONF_CONTENT_INJECTION_METHOD,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_CONTEXT_INJECTION_TEMPLATE,
+                        description={
+                            "suggested_value": options.get(
+                                CONF_CONTEXT_INJECTION_TEMPLATE,
+                                DEFAULT_CONTEXT_INJECTION_TEMPLATE,
+                            )
+                        },
+                    ): TemplateSelector(),
+                    # Custom request parameters: a local multiline field, one
+                    # "key=value" per line, whose values are Jinja templates
+                    # rendered per request and merged into the body via
+                    # extra_body. Stored as pair strings in the profile only —
+                    # registry labels are global objects, unfit here.
+                    vol.Optional(
+                        CONF_REQUEST_PARAMETERS,
+                        default="",
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                    vol.Optional(
+                        CONF_PASS_SESSION_ID,
+                        default=options.get(CONF_PASS_SESSION_ID, False),
+                    ): BooleanSelector(),
+                    # Hard ceiling on tool-loop iterations per request. The
+                    # prompt asks for frugality; this enforces it regardless
+                    # of whether the model listens. Only deviations from the
+                    # default are stored.
+                    vol.Optional(
+                        CONF_MAX_TOOL_CALLS,
+                        default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
+                    ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
+                    # Reasoning is kept on the first request of a turn only;
+                    # follow-up tool-loop requests send it disabled. Backends
+                    # that reject the disable fall back to the configured value.
+                    vol.Optional(
+                        CONF_REASONING_ONLY_FIRST,
+                        default=options.get(CONF_REASONING_ONLY_FIRST, False),
+                    ): BooleanSelector(),
+                    # Voice follow-up controls. The two tool toggles default to
+                    # on (matching current deployments); only a deliberate
+                    # opt-out is stored. always-follow-up forces the mic open
+                    # after every turn regardless of the tool.
+                    vol.Optional(
+                        CONF_ENABLE_SILENT_RESPONSES,
+                        default=options.get(CONF_ENABLE_SILENT_RESPONSES, True),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_ENABLE_FOLLOW_UP,
+                        default=options.get(CONF_ENABLE_FOLLOW_UP, True),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_ALWAYS_FOLLOW_UP,
+                        default=options.get(CONF_ALWAYS_FOLLOW_UP, False),
+                    ): BooleanSelector(),
+                    # Plain intents go to core's built-in (LLM-free) engine
+                    # first; the model only sees text it cannot match. On by
+                    # default — store only a deliberate opt-out.
+                    vol.Optional(
+                        CONF_LOCAL_INTENTS_FIRST,
+                        default=options.get(CONF_LOCAL_INTENTS_FIRST, True),
+                    ): BooleanSelector(),
+                }
+            )
+
+        if user_input is not None:
+            # Drop unset features so a profile only records what it enables.
+            # Removal must clear the stored options too: on reconfigure
+            # `options` starts from the saved data, so popping only from
+            # user_input leaves the old value in place — a stored cap of 5
+            # would survive a save-back-to-default.
+            def drop(key: str) -> None:
+                user_input.pop(key, None)
+                options.pop(key, None)
+
+            # "off" means no stored keys -- the read path treats a missing
+            # method as off, so a profile's config only ever records an
+            # injection that is actually on.
+            if user_input.get(CONF_CONTENT_INJECTION_METHOD, "off") == "off":
+                drop(CONF_CONTENT_INJECTION_METHOD)
+                drop(CONF_CONTEXT_INJECTION_TEMPLATE)
+            # Drop unset features so a profile only records what it enables:
+            # empty request parameters, and toggles left off.
+            if CONF_REQUEST_PARAMETERS in user_input:
+                user_input[CONF_REQUEST_PARAMETERS] = normalize_key_value_pairs(
+                    user_input[CONF_REQUEST_PARAMETERS]
+                )
+            if not user_input.get(CONF_REQUEST_PARAMETERS):
+                drop(CONF_REQUEST_PARAMETERS)
+            if not user_input.get(CONF_PASS_SESSION_ID):
+                drop(CONF_PASS_SESSION_ID)
+            # NumberSelector hands floats; the cap is an int and range()
+            # rejects floats. Store the deviation as a number, then drop it
+            # if it equals the default.
+            if CONF_MAX_TOOL_CALLS in user_input:
+                user_input[CONF_MAX_TOOL_CALLS] = int(user_input[CONF_MAX_TOOL_CALLS])
+            if user_input.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS) == DEFAULT_MAX_TOOL_CALLS:
+                drop(CONF_MAX_TOOL_CALLS)
+            if not user_input.get(CONF_REASONING_ONLY_FIRST):
+                drop(CONF_REASONING_ONLY_FIRST)
+            if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
+                drop(CONF_ALWAYS_FOLLOW_UP)
+            # Default-on toggle: store only a deliberate opt-out.
+            if user_input.get(CONF_LOCAL_INTENTS_FIRST, True):
+                drop(CONF_LOCAL_INTENTS_FIRST)
+            # Tool toggles default to on: store only an explicit opt-out.
+            if user_input.get(CONF_ENABLE_SILENT_RESPONSES, True):
+                drop(CONF_ENABLE_SILENT_RESPONSES)
+            if user_input.get(CONF_ENABLE_FOLLOW_UP, True):
+                drop(CONF_ENABLE_FOLLOW_UP)
+            options.update(user_input)
+
+            if not errors:
+                return await self.async_step_model()
+
+        # Prefill the multiline field from the stored pair list.
+        suggested = dict(options)
+        if suggested.get(CONF_REQUEST_PARAMETERS):
+            suggested[CONF_REQUEST_PARAMETERS] = "\n".join(
+                suggested[CONF_REQUEST_PARAMETERS]
+            )
+        return self.async_show_form(
+            step_id="additional",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), suggested
+            ),
+            errors=errors,
+        )
+
+    async def async_step_model(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage model-specific options.
+
+        Reasoning effort is the only reasoning knob of the shape, offered for
+        any model: gateway aliases hide the real model, so names cannot gate
+        it. "default" sends nothing (the server's own default applies); "off"
+        explicitly disables thinking on models that support it.
+        """
+        options = self.options
+        errors: dict[str, str] = {}
+
+        step_schema: VolDictType = {
+            vol.Optional(
+                CONF_REASONING_EFFORT,
+                default=options.get(CONF_REASONING_EFFORT, DEFAULT_REASONING_EFFORT),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=REASONING_EFFORT_OPTIONS,
+                    translation_key=CONF_REASONING_EFFORT,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            ),
+        }
+
+        if user_input is not None:
+            # "default" sends nothing: store only a deliberate choice.
+            if user_input.get(CONF_REASONING_EFFORT, DEFAULT_REASONING_EFFORT) == DEFAULT_REASONING_EFFORT:
+                user_input.pop(CONF_REASONING_EFFORT, None)
+                options.pop(CONF_REASONING_EFFORT, None)
+            if CONF_IMAGE_MODEL in user_input and not user_input.get(CONF_IMAGE_MODEL):
+                # Image generation stays unconfigured until a model is picked.
+                user_input.pop(CONF_IMAGE_MODEL, None)
+
+            options.update(user_input)
+            if not errors:
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=options.pop(CONF_NAME),
+                        data=options,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=options,
+                )
+
+        if self._subentry_type == "ai_task_data":
+            # Image generation is opt-in: no default model, the picker lists
+            # what the endpoint actually serves (like TTS does), and the
+            # entity only advertises GENERATE_IMAGE when a model is chosen.
+            # Rendered after the merge so a rejected submit re-shows the pick.
+            image_model_ids = await async_fetch_image_model_ids(
+                self._get_entry().runtime_data
+            )
+            step_schema[
+                vol.Optional(
+                    CONF_IMAGE_MODEL, default=options.get(CONF_IMAGE_MODEL)
+                )
+            ] = vol.Any(None, model_field(image_model_ids))
+
+        return self.async_show_form(
+            step_id="model",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), options
+            ),
+            errors=errors,
+        )
+
+
+class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
+    """Flow for managing STT subentries."""
+
+    options: dict[str, Any]
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == "user"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a subentry."""
+        self.options = RECOMMENDED_STT_OPTIONS.copy()
+        return await self.async_step_init()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle reconfiguration of a subentry."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init()
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage initial options."""
+        # abort if entry is not loaded
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        options = self.options
+        errors: dict[str, str] = {}
+
+        step_schema: VolDictType = {}
+
+        if self._is_new:
+            step_schema[vol.Required(CONF_NAME, default=DEFAULT_STT_NAME)] = str
+
+        # Ask the provider which of its models can transcribe audio; an
+        # endpoint that describes none still accepts a typed name.
+        stt_model_ids = await async_fetch_transcription_model_ids(
+            self._get_entry().runtime_data
+        )
+        step_schema.update(
+            {
+                vol.Optional(
+                    CONF_PROMPT,
+                    description={
+                        "suggested_value": options.get(CONF_PROMPT, DEFAULT_STT_PROMPT)
+                    },
+                ): TextSelector(
+                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
+                ),
+                vol.Optional(
+                    CONF_CHAT_MODEL, default=default_model(stt_model_ids)
+                ): model_field(stt_model_ids),
+            }
+        )
+
+        if user_input is not None:
+            options.update(user_input)
+            if not errors:
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=options.pop(CONF_NAME),
+                        data=options,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=options,
+                )
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), options
+            ),
+            errors=errors,
+        )
+
+
+class OpenAISubentryEvaluateFlowHandler(ConfigSubentryFlow):
+    """Handle a subentry flow for a decision-model evaluation entity.
+
+    Deliberately minimal: name + decision model. Recommended-model machinery,
+    reasoning effort, and request-parameter fields are conversation concepts
+    that a decision model has no use for.
+    """
+
+    options: dict[str, Any]
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == "user"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add an AI task evaluation subentry."""
+        self.options = {}
+        return await self.async_step_init()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle a reconfigure of an existing subentry."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init()
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Pick the decision model.
+
+        The dropdown lists only models the registry describes as decision
+        capable (llama-swap's `decisions` capability or LiteLLM's
+        `mode: decisions`); a registry that describes nothing offers all ids.
+        """
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        options = self.options
+        errors: dict[str, str] = {}
+
+        step_schema: VolDictType = {}
+        if self._is_new:
+            step_schema[vol.Required(CONF_NAME, default=DEFAULT_EVALUATE_NAME)] = str
+
+        # Ask the registry which of its models decide.
+        step_schema[vol.Optional(CONF_CHAT_MODEL)] = model_field(
+            await async_fetch_decision_model_ids(self._get_entry().runtime_data)
+        )
+
+        if user_input is not None:
+            # Merge first so a rejected submit re-renders with the entered
+            # name instead of the default (the form suggests from options).
+            options.update(user_input)
+            if not options.get(CONF_CHAT_MODEL, ""):
+                errors[CONF_CHAT_MODEL] = "empty_model"
+            elif self._is_new:
+                return self.async_create_entry(
+                    title=options.pop(CONF_NAME),
+                    data=options,
+                )
+            else:
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=options,
+                )
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), options
+            ),
+            errors=errors,
+        )
+
+
+class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
+    """Flow for managing TTS subentries."""
+
+    options: dict[str, Any]
+
+    @property
+    def _is_new(self) -> bool:
+        """Return if this is a new subentry."""
+        return self.source == "user"
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a subentry."""
+        self.options = RECOMMENDED_TTS_OPTIONS.copy()
+        return await self.async_step_init()
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle reconfiguration of a subentry."""
+        self.options = self._get_reconfigure_subentry().data.copy()
+        return await self.async_step_init()
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage initial options."""
+        # abort if entry is not loaded
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+
+        options = self.options
+        errors: dict[str, str] = {}
+
+        # Offer only the models that can speak. When the endpoint describes
+        # none of its models with capabilities, all of them stay offered --
+        # see async_fetch_audio_model_ids.
+        tts_models = await async_fetch_audio_model_ids(
+            self._get_entry().runtime_data
+        )
+
+        step_schema: VolDictType = {}
+
+        if self._is_new:
+            step_schema[vol.Required(CONF_NAME, default=DEFAULT_TTS_NAME)] = str
+
+        step_schema.update(
+            {
+                vol.Optional(CONF_PROMPT): TextSelector(
+                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
+                ),
+                # The model picker defaults to the first voice-capable model
+                # the endpoint serves.
+                vol.Optional(
+                    CONF_CHAT_MODEL,
+                    default=default_model(tts_models),
+                ): model_field(tts_models),
+                vol.Optional(
+                    CONF_TTS_SPEED, default=RECOMMENDED_TTS_SPEED
+                ): NumberSelector(NumberSelectorConfig(min=0.25, max=4.0, step=0.01)),
+                # Latency switches. Streaming removes the dead air before
+                # playback; sentence pipelining starts synthesis while the
+                # agent is still writing. Both collapse to a single classic
+                # request when the endpoint or the text makes that the only
+                # sane shape -- see tts.py / tts_streaming.py.
+                vol.Optional(
+                    CONF_TTS_STREAM_AUDIO, default=DEFAULT_TTS_STREAM_AUDIO
+                ): BooleanSelector(),
+                vol.Optional(
+                    CONF_TTS_STREAM_SENTENCES, default=DEFAULT_TTS_STREAM_SENTENCES
+                ): BooleanSelector(),
+                # Custom request parameters: same local multiline field as
+                # the conversation profile (one "key=value" per line);
+                # rendered values go to the speech body via extra_body.
+                # Unset stores nothing.
+                vol.Optional(
+                    CONF_REQUEST_PARAMETERS,
+                    default="",
+                ): TextSelector(TextSelectorConfig(multiline=True)),
+            }
+        )
+
+        if user_input is not None:
+            if CONF_REQUEST_PARAMETERS in user_input:
+                user_input[CONF_REQUEST_PARAMETERS] = normalize_key_value_pairs(
+                    user_input[CONF_REQUEST_PARAMETERS]
+                )
+            if not user_input.get(CONF_REQUEST_PARAMETERS):
+                user_input.pop(CONF_REQUEST_PARAMETERS, None)
+            # HA drops empty optional inputs from user_input, so clearing the
+            # prompt would otherwise leave the previously stored value in place.
+            # "Unset stores nothing": remove from user_input AND options.
+            if not user_input.get(CONF_PROMPT):
+                user_input.pop(CONF_PROMPT, None)
+                options.pop(CONF_PROMPT, None)
+            options.update(user_input)
+            if not errors:
+                # Populate the voice registry from the endpoint itself so the
+                # assist config offers the speakers this model actually serves,
+                # instead of a hardcoded list. None means the endpoint did not
+                # answer -- keep whatever registry is already stored rather
+                # than losing it to a transient failure.
+                voices = await async_fetch_voices(
+                    self._get_entry().runtime_data, options[CONF_CHAT_MODEL]
+                )
+                if voices is not None:
+                    options[CONF_TTS_VOICES] = voices
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=options.pop(CONF_NAME),
+                        data=options,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=options,
+                )
+
+        # Prefill the multiline field from the stored pair list.
+        suggested = dict(options)
+        if suggested.get(CONF_REQUEST_PARAMETERS):
+            suggested[CONF_REQUEST_PARAMETERS] = "\n".join(
+                suggested[CONF_REQUEST_PARAMETERS]
+            )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), suggested
+            ),
+            errors=errors,
+        )

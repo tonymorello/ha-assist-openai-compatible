@@ -1,0 +1,7 @@
+ha-local-openai
+Copyright 2026 Tony Morello
+
+This product includes software developed by the Home Assistant project
+(https://github.com/home-assistant/core), licensed under the Apache License,
+Version 2.0. The integration is based on that project's OpenAI Conversation
+integration.
