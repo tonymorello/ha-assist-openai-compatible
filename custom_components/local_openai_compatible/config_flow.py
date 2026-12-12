@@ -129,16 +129,18 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Optional(CONF_NAME, default=""): str,
         vol.Required(CONF_BASE_URL): str,
         vol.Optional(CONF_API_KEY, default=""): str,
-        # Entry-level HTTP headers sent on every request. A multiline YAML
-        # field: a key: value mapping is far easier to read and re-edit than
+        # Entry-level HTTP headers sent on every request. Collected with a
+        # TemplateSelector (a code editor; the multiline TextSelector is a
+        # plain textarea): a key: value mapping is far easier to read than
         # one "key=value" per line, and it validates at submit time instead of
         # at request time. Values may be Jinja templates with conversation_id
         # in scope; rendered per request. Stored as the YAML text itself --
         # registry labels are global objects, unfit for per-provider
         # connection data, and the typed text is a readable record.
-        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
-            TextSelectorConfig(multiline=True)
-        ),
+        # TemplateSelector gives the code editor (the multiline TextSelector
+        # is a plain textarea). The value is still the YAML text itself; the
+        # editor highlights it and its preview resolves the Jinja values.
+        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TemplateSelector(),
     }
 )
 
@@ -150,9 +152,10 @@ STEP_RECONFIGURE_DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_BASE_URL): str,
         vol.Optional(CONF_API_KEY, default=""): str,
         # Same YAML field as the create step (see there).
-        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TextSelector(
-            TextSelectorConfig(multiline=True)
-        ),
+        # TemplateSelector gives the code editor (the multiline TextSelector
+        # is a plain textarea). The value is still the YAML text itself; the
+        # editor highlights it and its preview resolves the Jinja values.
+        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TemplateSelector(),
     }
 )
 
@@ -615,7 +618,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     vol.Optional(
                         CONF_REQUEST_PARAMETERS,
                         default="",
-                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                    ): TemplateSelector(),
                     vol.Optional(
                         CONF_PASS_SESSION_ID,
                         default=options.get(CONF_PASS_SESSION_ID, False),
@@ -1042,7 +1045,7 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 vol.Optional(
                     CONF_REQUEST_PARAMETERS,
                     default="",
-                ): TextSelector(TextSelectorConfig(multiline=True)),
+                ): TemplateSelector(),
             }
         )
 

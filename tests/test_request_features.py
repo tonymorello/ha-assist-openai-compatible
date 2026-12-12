@@ -826,15 +826,15 @@ async def _reach_additional_step(
     return flow, subentry
 
 
-async def test_request_parameters_field_is_local_text(
+async def test_request_parameters_field_is_local_editor(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_init_component
 ) -> None:
-    """The field is a local multiline text box — not a registry selector."""
-    from homeassistant.helpers.selector import TextSelector
+    """The field is a local free-form editor — not a registry selector."""
+    from homeassistant.helpers.selector import TemplateSelector
 
     flow, _ = await _reach_additional_step(hass, mock_config_entry)
     selector = flow["data_schema"].schema[CONF_REQUEST_PARAMETERS]
-    assert isinstance(selector, TextSelector)
+    assert isinstance(selector, TemplateSelector)
 
 
 async def test_request_parameters_multiline_persists_and_prefills(
