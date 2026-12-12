@@ -127,6 +127,27 @@ all, so something has to be sent, and servers that ignore auth ignore it.
 | OpenRouter | `https://openrouter.ai/api/v1` |
 | Azure OpenAI (via a proxy) | your proxy's URL |
 
+### Template variables in request fields
+
+Values entered as Jinja render per request. The scope depends on the field:
+
+| Field | Variables beyond Home Assistant's template environment |
+| --- | --- |
+| Custom headers (entry) | `conversation_id` |
+| Request parameters (conversation endpoint) | none |
+| Request parameters (TTS endpoint) | `voice`, `speed` |
+
+The TTS variables mean one endpoint can tune each speaker differently instead of
+duplicating the entry for every voice:
+
+```yaml
+temperature: "{{ 0.9 if voice == 'jinx' else 0.7 }}"
+```
+
+Template values must be quoted in YAML (`{% … %}` cannot start a bare value).
+A template that produces a number keeps its type, so the request body receives
+`0.9`, not the string `"0.9"`.
+
 ## Endpoint compatibility
 
 This is the important caveat. This integration speaks OpenAI's **Responses API**, not Chat

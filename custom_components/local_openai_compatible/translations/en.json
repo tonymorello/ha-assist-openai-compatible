@@ -133,7 +133,7 @@
             "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
-            "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request."
+            "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals)."
           },
           "title": "Additional settings"
         },
@@ -210,7 +210,7 @@
             "tts_speed": "Speed of the generated speech",
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
-            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request."
+            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently."
           }
         }
       }

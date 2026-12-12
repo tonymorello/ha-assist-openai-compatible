@@ -1,7 +1,7 @@
 """Base entity for an OpenAI-shaped endpoint."""
 
 import base64
-from collections.abc import AsyncGenerator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 import json
 from mimetypes import guess_file_type
 from pathlib import Path
@@ -463,37 +463,54 @@ class OpenAIBaseLLMEntity(Entity):
         )
         return messages
 
-    def _render_param_value(self, key: str, value: Any) -> Any:
+    def _render_param_value(
+        self,
+        key: str,
+        value: Any,
+        variables: Mapping[str, Any] | None = None,
+    ) -> Any:
         """Render Jinja templates inside a stored parameter value.
 
         YAML already carries types (numbers, bools, nested mappings) — those
         pass through untouched. Strings are rendered as templates with
         parse_result=True so a template producing a literal keeps its type.
-        A broken template raises rather than sending a half-built body.
+        ``variables`` are request-scoped names for the template (see
+        ``_render_request_parameters``). A broken template raises rather than
+        sending a half-built body.
         """
         if isinstance(value, str):
             try:
-                return template.Template(value, self.hass).async_render()
+                return template.Template(value, self.hass).async_render(variables)
             except Exception as err:
                 raise HomeAssistantError(
                     f"Failed to render request parameter '{key}': {err}"
                 ) from err
         if isinstance(value, dict):
             return {
-                sub: self._render_param_value(f"{key}.{sub}", sub_value)
+                sub: self._render_param_value(f"{key}.{sub}", sub_value, variables)
                 for sub, sub_value in value.items()
             }
         if isinstance(value, list):
             return [
-                self._render_param_value(f"{key}[{i}]", item)
+                self._render_param_value(f"{key}[{i}]", item, variables)
                 for i, item in enumerate(value)
             ]
         return value
 
-    def _render_request_parameters(self, options: dict[str, Any]) -> dict[str, Any]:
-        """Render the profile's YAML request parameters for this request."""
+    def _render_request_parameters(
+        self,
+        options: Mapping[str, Any],
+        variables: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Render the profile's YAML request parameters for this request.
+
+        ``variables`` exposes request-scoped names to string templates; each
+        caller documents its own contract. For TTS profiles the caller passes
+        ``voice`` and ``speed``, so one endpoint can tune per speaker without
+        duplicating the entry.
+        """
         return {
-            key: self._render_param_value(key, value)
+            key: self._render_param_value(key, value, variables)
             for key, value in parse_mapping(
                 options.get(CONF_REQUEST_PARAMETERS)
             ).items()

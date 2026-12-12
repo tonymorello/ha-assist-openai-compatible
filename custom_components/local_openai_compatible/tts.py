@@ -248,9 +248,16 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         client = self.entry.runtime_data
         # Custom request parameters (per-profile) ride in extra_body, exactly
         # like the conversation profile: unset adds no key, a broken template
-        # raises before the request goes out.
+        # raises before the request goes out. ``voice``/``speed`` are exposed
+        # to the templates so one endpoint can tune per speaker.
         speech_kwargs = self._speech_kwargs(options, message, codec)
-        extra_body = self._render_request_parameters(options)
+        extra_body = self._render_request_parameters(
+            options,
+            {
+                "voice": options.get(ATTR_VOICE),
+                "speed": options.get(CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED),
+            },
+        )
         if extra_body:
             speech_kwargs["extra_body"] = extra_body
         try:

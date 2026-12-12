@@ -228,8 +228,9 @@ async def test_json_error_body_is_refused_not_cached(hass: HomeAssistant) -> Non
             pass
 
 
-async def _setup_with_params(hass: HomeAssistant, params: list[str]) -> _StreamMock:
-    """A TTS subentry whose profile carries custom request parameters."""
+async def _setup_with_params(hass: HomeAssistant, params: list[str] | str) -> _StreamMock:
+    """A TTS subentry whose profile carries custom request parameters
+    (YAML text, or a legacy pair list)."""
     data: dict = dict(RECOMMENDED_TTS_OPTIONS)
     data[CONF_CHAT_MODEL] = "qwen3-tts-clone"
     data[CONF_TTS_STREAM_AUDIO] = False
@@ -278,6 +279,30 @@ async def test_custom_parameters_are_sent_typed_in_extra_body(
         "strict": True,
         "voice_style": "warm",
     }
+
+
+async def test_voice_specific_parameters_switch_on_selected_voice(
+    hass: HomeAssistant,
+) -> None:
+    """One endpoint, two speakers: the parameter template sees the voice
+    selected for this request, so per-voice tuning needs no second entry.
+    Rendered numbers keep their types."""
+    params = (
+        'temperature: "{{ 0.9 if voice == \'jinx\' else 0.7 }}"\n'
+        'seed: "{% if voice == \'jinx\' %}13{% else %}42{% endif %}"\n'
+    )
+    stream = await _setup_with_params(hass, params)
+    entity = _entity(hass)
+    for voice in ("jinx", "janet"):
+        response = await entity.async_stream_tts_audio(
+            _request(["Hello world."], {"voice": voice})
+        )
+        async for _ in response.data_gen:
+            pass
+    assert [r["extra_body"] for r in stream.requests] == [
+        {"temperature": 0.9, "seed": 13},
+        {"temperature": 0.7, "seed": 42},
+    ]
 
 
 async def test_profile_without_parameters_sends_no_extra_body(
