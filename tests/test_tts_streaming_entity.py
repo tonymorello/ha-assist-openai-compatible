@@ -107,7 +107,7 @@ class _StreamMock:
 
         class _CM:
             def __init__(self) -> None:
-                self.response = _Resp()
+                self.http_response = _Resp()
 
             async def __aenter__(self):
                 return self

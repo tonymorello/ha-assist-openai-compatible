@@ -4,6 +4,11 @@ from collections.abc import AsyncGenerator, Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+# openai.resources.audio resolves lazily on the first client.audio access.
+# That resolution is a blocking import, so it is triggered here — during
+# integration setup — instead of inside the event loop on the first speech
+# request.
+import openai.resources.audio  # noqa: F401 -- imported for its side effect
 from openai import OpenAIError
 from propcache.api import cached_property
 
@@ -264,13 +269,13 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
             async with client.audio.speech.with_streaming_response.create(
                 **speech_kwargs
             ) as response:
-                if response.response.status_code != 200:
+                if response.http_response.status_code != 200:
                     # A real status failure must be named: an opaque error
                     # is how a routing 404 or a concurrency 429 reaches the
                     # user as "JSON body instead of audio" and nothing else.
-                    body = await response.response.aread()
+                    body = await response.http_response.aread()
                     raise HomeAssistantError(
-                        f"TTS endpoint returned HTTP {response.response.status_code}: "
+                        f"TTS endpoint returned HTTP {response.http_response.status_code}: "
                         f"{body[:200].decode(errors='replace')}"
                     )
                 first = True
