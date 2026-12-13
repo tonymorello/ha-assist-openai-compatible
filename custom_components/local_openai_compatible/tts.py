@@ -33,7 +33,7 @@ from .const import (
     RECOMMENDED_TTS_SPEED,
 )
 from .entity import OpenAIBaseLLMEntity
-from .pcm_wav import delivery_format, pcm_as_wav
+from .pcm_wav import delivery_format, pcm_as_wav, wav_header
 from .tts_streaming import PIPELINEABLE_FORMATS, pipelined_audio_stream
 from .voice_list import async_fetch_voices
 
@@ -264,6 +264,15 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
             async with client.audio.speech.with_streaming_response.create(
                 **speech_kwargs
             ) as response:
+                if response.response.status_code != 200:
+                    # A real status failure must be named: an opaque error
+                    # is how a routing 404 or a concurrency 429 reaches the
+                    # user as "JSON body instead of audio" and nothing else.
+                    body = await response.response.aread()
+                    raise HomeAssistantError(
+                        f"TTS endpoint returned HTTP {response.response.status_code}: "
+                        f"{body[:200].decode(errors='replace')}"
+                    )
                 first = True
                 async for chunk in response.iter_bytes():
                     if first:
@@ -288,6 +297,12 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         data = bytearray()
         async for chunk in self._synthesize(merged, message, codec):
             data.extend(chunk)
+        if codec == "pcm":
+            # The extension above is reported as wav, so the bytes must be
+            # a real WAV file: HA's ffmpeg has no pcm input format. Unlike
+            # the streaming path, the full size is known here, so the header
+            # carries it.
+            data = bytearray(wav_header(data_size=len(data))) + data
         return response_format, bytes(data)
 
     @override

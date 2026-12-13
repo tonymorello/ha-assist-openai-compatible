@@ -78,17 +78,37 @@ async def _setup(hass: HomeAssistant) -> None:
 
 
 class _StreamMock:
-    """One speech API response as a chunked byte stream; records requests."""
+    """One speech API response as a chunked byte stream; records requests.
 
-    def __init__(self, per_request: dict[str, list[bytes]]) -> None:
+    ``statuses`` maps an input to an HTTP status (default 200), mirroring
+    the real SDK surface where the stream exposes ``.response`` before any
+    body bytes are read.
+    """
+
+    def __init__(
+        self,
+        per_request: dict[str, list[bytes]],
+        statuses: dict[str, int] | None = None,
+    ) -> None:
         self.requests: list[dict] = []
         self.per_request = per_request
+        self.statuses = statuses or {}
 
     def create(self, **kwargs):  # noqa: ANN001, ANN002 -- test stand-in
         self.requests.append(kwargs)
         chunks = self.per_request.get(kwargs["input"], [b"A" * 64])
+        status = self.statuses.get(kwargs["input"], 200)
+
+        class _Resp:
+            status_code = status
+
+            async def aread(self) -> bytes:
+                return b"".join(chunks)
 
         class _CM:
+            def __init__(self) -> None:
+                self.response = _Resp()
+
             async def __aenter__(self):
                 return self
 
@@ -106,8 +126,12 @@ def _entity(hass: HomeAssistant):  # noqa: ANN202 -- typed elsewhere
     return hass.data["tts"].get_entity("tts.janet_tts")
 
 
-def _speech_mock(hass: HomeAssistant, per_request: dict[str, list[bytes]]) -> _StreamMock:
-    stream = _StreamMock(per_request)
+def _speech_mock(
+    hass: HomeAssistant,
+    per_request: dict[str, list[bytes]],
+    statuses: dict[str, int] | None = None,
+) -> _StreamMock:
+    stream = _StreamMock(per_request, statuses)
     client = MagicMock()
     client.audio.speech.with_streaming_response.create = stream.create
     _entity(hass).entry.runtime_data = client
@@ -226,6 +250,42 @@ async def test_json_error_body_is_refused_not_cached(hass: HomeAssistant) -> Non
     with pytest.raises(HomeAssistantError, match="JSON"):
         async for _ in response.data_gen:
             pass
+
+
+async def test_non_200_status_is_named_not_blurred(hass: HomeAssistant) -> None:
+    """A routing 404 or concurrency 429 must reach the user as its status,
+    not as the generic "JSON body instead of audio"."""
+    await _setup(hass)
+    _speech_mock(
+        hass,
+        {"Busy.": [b'{"error": {"message": "Too many requests"}}']},
+        statuses={"Busy.": 429},
+    )
+
+    response = await _entity(hass).async_stream_tts_audio(_request(["Busy."]))
+    with pytest.raises(HomeAssistantError, match="HTTP 429"):
+        async for _ in response.data_gen:
+            pass
+
+
+async def test_atomic_pcm_clip_carries_a_real_wav_header(hass: HomeAssistant) -> None:
+    """The non-streaming path (tts.say, timers, browser) reports wav, so the
+    bytes must be a real WAV file with its true size — the live bug was a
+    header-free PCM clip behind a wav extension."""
+    await _setup(hass)
+    samples = bytes(range(256)) * 4
+    _speech_mock(hass, {"Numbers.": [samples[:512], samples[512:]]})
+
+    extension, data = await _entity(hass).async_get_tts_audio(
+        "Numbers.", "en-US", {ATTR_PREFERRED_FORMAT: "pcm"}
+    )
+    assert extension == "wav"
+    with wave.open(io.BytesIO(data), "rb") as reader:
+        assert reader.getframerate() == 24000
+        assert reader.getnchannels() == 1
+        assert reader.getsampwidth() == 2
+        assert reader.getnframes() == len(samples) // 2
+        assert reader.readframes(reader.getnframes()) == samples
 
 
 async def _setup_with_params(hass: HomeAssistant, params: list[str] | str) -> _StreamMock:
