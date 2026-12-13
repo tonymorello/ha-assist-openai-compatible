@@ -70,6 +70,22 @@ def delivery_format(audio_format: str) -> str:
     return _DELIVERY_FORMATS.get(audio_format, audio_format)
 
 
+def sniff_audio(data: bytes) -> str | None:
+    """Return the container ``data`` actually begins with, or None for bare PCM.
+
+    A requested ``response_format`` is only a request: an endpoint that
+    cannot encode it answers with something else (a wav-only server returns
+    wav for mp3), and Home Assistant treats the extension we report as a
+    promise about the bytes. The magic bytes of the first chunk are the
+    only truth available before the clip is handed over.
+    """
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "wav"
+    if data[:3] == b"ID3" or (len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
+        return "mp3"
+    return None
+
+
 async def pcm_as_wav(
     chunks: AsyncIterable[bytes], data_size: int | None = None
 ) -> AsyncGenerator[bytes, None]:

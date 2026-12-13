@@ -37,6 +37,7 @@ from custom_components.local_openai_compatible.const import (
     DOMAIN,
     RECOMMENDED_TTS_OPTIONS,
 )
+from custom_components.local_openai_compatible.pcm_wav import wav_header
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -158,7 +159,9 @@ async def test_override_makes_streaming_input_available(hass: HomeAssistant) -> 
 async def test_streaming_path_requests_stream_and_yields_chunks(hass: HomeAssistant) -> None:
     """mp3 with both switches on: one streamed request, bytes pass through."""
     await _setup(hass)
-    audio_chunks = [b"M" * 100, b"P" * 100]
+    # Bytes that really begin with an mp3 header: the entity trusts the
+    # payload, not the requested format.
+    audio_chunks = [b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"M" * 92, b"P" * 100]
     stream = _speech_mock(hass, {"Hello world.": audio_chunks})
 
     response = await _entity(hass).async_stream_tts_audio(
@@ -201,9 +204,10 @@ async def test_pcm_delivery_gets_a_readable_wav_header(hass: HomeAssistant) -> N
 async def test_sentences_synthesize_as_they_arrive(hass: HomeAssistant) -> None:
     """With pipelining on, the first sentence is requested before the rest."""
     await _setup(hass)
+    frame = b"\xff\xfb\x64\x00"  # MPEG-1 Layer III frame header
     per_request = {
-        "One.": [b"a1"],
-        "Two. Three.": [b"a2"],
+        "One.": [b"ID3\x04\x00\x00\x00\x00\x00\x00" + frame + b"a1"],
+        "Two. Three.": [frame + b"a2"],
         "One. Two. Three.": [b"whole"],
     }
     stream = _speech_mock(hass, per_request)
@@ -219,7 +223,11 @@ async def test_sentences_synthesize_as_they_arrive(hass: HomeAssistant) -> None:
         TTSAudioRequest(language="en-US", options={}, message_gen=slow_gen())
     )
     data = b"".join([chunk async for chunk in response.data_gen])
-    assert data == b"a1a2"
+    # Joined in arrival order as pure MPEG frames: the ID3 tag ahead of
+    # the first frame is dropped, each clip's audio passes through, and
+    # the first frame's sync is what the extension is reported from.
+    assert response.extension == "mp3"
+    assert data == frame + b"a1" + frame + b"a2"
     inputs = [req["input"] for req in stream.requests]
     assert inputs[0] == "One."
     assert len(stream.requests) >= 2
@@ -230,14 +238,16 @@ async def test_stream_switch_off_falls_back_to_one_whole_response(
 ) -> None:
     """The escape hatch: the whole clip is delivered as one piece."""
     await _setup(hass)
-    stream = _speech_mock(hass, {"Plain.": [b"full-clip"]})
+    whole = b"ID3\x04\x00\x00\x00\x00\x00\x00full-clip"
+    stream = _speech_mock(hass, {"Plain.": [whole]})
 
     # The switch can come from the profile or the request options; same path.
     response = await _entity(hass).async_stream_tts_audio(
         _request(["Plain."], options={CONF_TTS_STREAM_AUDIO: False})
     )
+    assert response.extension == "mp3"
     data = b"".join([chunk async for chunk in response.data_gen])
-    assert data == b"full-clip"
+    assert data == whole
     assert len(stream.requests) == 1
 
 
@@ -246,10 +256,10 @@ async def test_json_error_body_is_refused_not_cached(hass: HomeAssistant) -> Non
     await _setup(hass)
     _speech_mock(hass, {"Boom.": [b'{"error": "no audio"}']})
 
-    response = await _entity(hass).async_stream_tts_audio(_request(["Boom."]))
+    # The first chunk is read before the response is handed over, so a
+    # non-audio body fails at request time, not mid-cache.
     with pytest.raises(HomeAssistantError, match="JSON"):
-        async for _ in response.data_gen:
-            pass
+        await _entity(hass).async_stream_tts_audio(_request(["Boom."]))
 
 
 async def test_non_200_status_is_named_not_blurred(hass: HomeAssistant) -> None:
@@ -262,10 +272,28 @@ async def test_non_200_status_is_named_not_blurred(hass: HomeAssistant) -> None:
         statuses={"Busy.": 429},
     )
 
-    response = await _entity(hass).async_stream_tts_audio(_request(["Busy."]))
+    # The first chunk is read before the response is handed over, so a
+    # non-200 status fails at request time, not mid-cache.
     with pytest.raises(HomeAssistantError, match="HTTP 429"):
-        async for _ in response.data_gen:
-            pass
+        await _entity(hass).async_stream_tts_audio(_request(["Busy."]))
+
+
+async def test_endpoint_answering_wav_to_an_mp3_request_is_reported_as_wav(
+    hass: HomeAssistant,
+) -> None:
+    """The live bug: a wav-only endpoint ignored response_format=mp3 and
+    answered with a WAV file anyway. The extension must follow the bytes —
+    Home Assistant read the clip as mp3 and rejected it with
+    'can't sync to MPEG frame'."""
+    await _setup(hass)
+    clip = wav_header(data_size=512) + bytes(range(256)) * 2
+    _speech_mock(hass, {"Format probe.": [clip[:400], clip[400:]]})
+
+    # No options: the profile's default format (mp3) is what gets requested.
+    response = await _entity(hass).async_stream_tts_audio(_request(["Format probe."]))
+    assert response.extension == "wav"
+    data = b"".join([chunk async for chunk in response.data_gen])
+    assert data == clip
 
 
 async def test_atomic_pcm_clip_carries_a_real_wav_header(hass: HomeAssistant) -> None:

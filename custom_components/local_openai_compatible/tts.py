@@ -38,7 +38,7 @@ from .const import (
     RECOMMENDED_TTS_SPEED,
 )
 from .entity import OpenAIBaseLLMEntity
-from .pcm_wav import delivery_format, pcm_as_wav, wav_header
+from .pcm_wav import delivery_format, pcm_as_wav, sniff_audio, wav_header
 from .tts_streaming import PIPELINEABLE_FORMATS, pipelined_audio_stream
 from .voice_list import async_fetch_voices
 
@@ -298,17 +298,19 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         """Load tts audio file from the engine."""
 
         merged = {**self.default_options, **self.subentry.data, **options}
-        response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
+        _response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
         data = bytearray()
         async for chunk in self._synthesize(merged, message, codec):
             data.extend(chunk)
-        if codec == "pcm":
-            # The extension above is reported as wav, so the bytes must be
-            # a real WAV file: HA's ffmpeg has no pcm input format. Unlike
-            # the streaming path, the full size is known here, so the header
-            # carries it.
-            data = bytearray(wav_header(data_size=len(data))) + data
-        return response_format, bytes(data)
+        # Ask for a format; trust the bytes. Home Assistant reads the
+        # extension we return as a promise about them, and an endpoint that
+        # cannot encode what we asked answers with something else.
+        actual = sniff_audio(bytes(data))
+        if actual is not None:
+            return actual, bytes(data)
+        # Bare PCM: report wav, with a header carrying the real size.
+        data = bytearray(wav_header(data_size=len(data))) + data
+        return delivery_format("pcm"), bytes(data)
 
     @override
     async def async_stream_tts_audio(self, request: TTSAudioRequest) -> TTSAudioResponse:
@@ -331,7 +333,7 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         accepts streaming input.
         """
         merged = {**self.default_options, **self.subentry.data, **request.options}
-        response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
+        _response_format, codec = self._resolve_format(merged.get(ATTR_PREFERRED_FORMAT))
 
         if not merged.get(CONF_TTS_STREAM_AUDIO, DEFAULT_TTS_STREAM_AUDIO) or codec not in (
             "pcm",
@@ -369,10 +371,27 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
             message = "".join([chunk async for chunk in request.message_gen])
             data_gen = synthesize(message)
 
-        if codec == "pcm":
-            # HA's ffmpeg has no pcm input format; ship a streaming WAV
-            # wrapper instead (unknown length, filled by the reader).
-            return TTSAudioResponse(
-                extension=delivery_format("pcm"), data_gen=pcm_as_wav(data_gen)
-            )
-        return TTSAudioResponse(extension=response_format, data_gen=data_gen)
+        # Ask for a format; trust the bytes. The extension we hand Home
+        # Assistant is a promise about them, and an endpoint that cannot
+        # encode what we asked answers with something else — so the first
+        # chunk decides. Reading it here costs the first-byte latency we
+        # would pay anyway when the consumer starts pulling.
+        first = await anext(data_gen, None)
+        if first is None:
+            # A stream that produced no audio: nothing to sniff. Keep the
+            # requested delivery and let Home Assistant see an empty clip.
+            return TTSAudioResponse(extension=delivery_format(codec), data_gen=data_gen)
+
+        async def _with_first() -> AsyncGenerator[bytes, None]:
+            yield first
+            async for chunk in data_gen:
+                yield chunk
+
+        actual = sniff_audio(first)
+        if actual is not None:
+            return TTSAudioResponse(extension=actual, data_gen=_with_first())
+        # Bare PCM: HA's ffmpeg has no pcm input format, so ship a
+        # streaming WAV wrapper (unknown length, filled by the reader).
+        return TTSAudioResponse(
+            extension=delivery_format("pcm"), data_gen=pcm_as_wav(_with_first())
+        )
