@@ -70,6 +70,14 @@ CONF_LOCAL_INTENTS_FIRST = "local_intents_first"
 CONF_REASONING_ONLY_FIRST = "reasoning_only_first"
 # Pass the HA conversation id to the provider as metadata.session_id (per-profile).
 CONF_PASS_SESSION_ID = "pass_session_id"
+# Pass the logged-in user's id to the provider as metadata.user_id
+# (per-profile). While on, the user's name is also stamped on each of
+# their turns as a message ``name`` (approach copied from
+# extended_openai_conversation's Attach Username), and the context
+# injection template receives ``username`` (the logged-in user's name,
+# else None). Requests initiated by a voice satellite have no user
+# behind them, so nothing is sent and no tag is added.
+CONF_PASS_USER_ID = "pass_user_id"
 # Hard cap on tool-loop iterations per request (per-profile; only a value
 # differing from the default is stored). The prompt may ask the model to be
 # frugal with tools; this is the ceiling that does not depend on it listening.

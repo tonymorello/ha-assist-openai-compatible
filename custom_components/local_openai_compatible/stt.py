@@ -215,9 +215,23 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
         # session (plain API calls) nothing is sent and the adapter keeps its
         # unscoped bucket.
         kwargs: dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if session := current_session.get():
             kwargs["extra_headers"] = {"x-session-id": session.conversation_id}
-            kwargs["extra_body"] = {"session_id": session.conversation_id}
+            body["session_id"] = session.conversation_id
+            # Speaker pin: when the session has an authenticated owner
+            # (phone/browser logged in as a user), send their username.
+            # The audio adapter pins the speaker to it regardless of the
+            # voice match — a login is stronger evidence of identity than
+            # a voiceprint. Voice-satellite runs act for no user, so
+            # nothing is sent there and the adapter keeps its leader logic.
+            if isinstance(owner := session.user_id, str) and (
+                user := await self.hass.auth.async_get_user(owner)
+            ) is not None:
+                # Field "username", not "user": user is a reserved
+                # OpenAI transcription parameter and gateways consume it.
+                body["username"] = user.name or owner
+            kwargs["extra_body"] = body
 
         try:
             response = await client.audio.transcriptions.create(

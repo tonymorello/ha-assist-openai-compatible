@@ -56,6 +56,7 @@ from .const import (
     CONF_MAX_TOOL_CALLS,
     DEFAULT_MAX_TOOL_CALLS,
     CONF_PASS_SESSION_ID,
+    CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
     CONF_REASONING_ONLY_FIRST,
     CONF_RECOMMENDED,
@@ -622,6 +623,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     vol.Optional(
                         CONF_PASS_SESSION_ID,
                         default=options.get(CONF_PASS_SESSION_ID, False),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_PASS_USER_ID,
+                        default=options.get(CONF_PASS_USER_ID, False),
                     ): BooleanSelector(),
                     # Hard ceiling on tool-loop iterations per request. The
                     # prompt asks for frugality; this enforces it regardless

@@ -118,6 +118,7 @@
             "max_tokens": "Maximum tokens to return in response",
             "max_tool_calls": "Tool call limit per request",
             "pass_session_id": "Pass session id",
+            "pass_user_id": "Pass user id",
             "reasoning_only_first": "Think only on first turn",
             "request_parameters": "Custom request parameters",
             "temperature": "Temperature",
@@ -131,6 +132,7 @@
             "context_injection_template": "Jinja template rendered per request with device, area, floor (the requesting device's registry entries or None) and now(). Defaults to the current date and time.",
             "local_intents_first": "Answer plain commands with Home Assistant's built-in intent engine before calling the model: recognized sentence triggers and intent templates run locally, and only text it cannot match reaches the LLM. Turn off to send every request to the model.",
             "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
+            "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
             "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals)."

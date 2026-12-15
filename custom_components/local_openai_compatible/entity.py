@@ -44,6 +44,7 @@ from openai.types.responses.response_create_params import (
 from openai.types.responses.response_input_param import (
     FunctionCallOutput,
     ImageGenerationCall as ImageGenerationCallParam,
+    ResponseInputItemParam,
 )
 from openai.types.responses.response_output_item import ImageGenerationCall
 from openai.types.responses.tool_param import ImageGeneration
@@ -78,6 +79,7 @@ from .const import (
     CONF_MAX_TOOL_CALLS,
     DEFAULT_MAX_TOOL_CALLS,
     CONF_PASS_SESSION_ID,
+    CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
     CONF_REASONING_ONLY_FIRST,
     CONF_REQUEST_PARAMETERS,
@@ -413,7 +415,39 @@ class OpenAIBaseLLMEntity(Entity):
             entry_type=dr.DeviceEntryType.SERVICE,
         )
 
-    def _maybe_inject_context(
+    async def _resolve_authenticated_username(
+        self,
+        options: dict[str, Any],
+        user_input: conversation.ConversationInput | None,
+    ) -> str | None:
+        """The display name of the authenticated user behind a request.
+
+        Returns None when the toggle is off or the request has no user --
+        voice satellites act for no user, so their turns stay anonymous.
+        """
+        if (
+            not options.get(CONF_PASS_USER_ID)
+            or user_input is None
+            or not user_input.context.user_id
+        ):
+            return None
+        if who := await self.hass.auth.async_get_user(user_input.context.user_id):
+            return who.name
+        return None
+
+    def _tag_user_turn(self, messages: ResponseInputParam, username: str | None) -> None:
+        """Stamp the final user turn with the speaker's name, if known.
+
+        Mirrors extended_openai_conversation's Attach Username: identity
+        rides on the message itself, so multi-user conversations stay
+        attributable turn by turn. With no user there is no tag at all --
+        the message is sent exactly as written.
+        """
+        if username is None or not messages or messages[-1].get("role") != "user":
+            return
+        messages[-1] = cast(ResponseInputItemParam, {**messages[-1], "name": username})
+
+    async def _maybe_inject_context(
         self,
         messages: ResponseInputParam,
         options: dict[str, Any],
@@ -424,8 +458,10 @@ class OpenAIBaseLLMEntity(Entity):
         Only live request turns are injected -- the last item must be a user
         message, so the middle of a tool loop is never disturbed. The
         template renders with the requesting device's registry objects
-        (``device``, ``area``, ``floor``) and ``now()``; a broken template
-        raises instead of silently dropping the context.
+        (``device``, ``area``, ``floor``), ``now()``, and — when the
+        pass-user-id toggle is on and the request has an authenticated
+        user — ``username`` (that user's name, else None); a broken
+        template raises instead of silently dropping the context.
         """
         role = options.get(CONF_CONTENT_INJECTION_METHOD, "off")
         if role == "off" or not messages or messages[-1].get("role") != "user":
@@ -442,12 +478,14 @@ class OpenAIBaseLLMEntity(Entity):
                     if area and area.floor_id:
                         floor = fr.async_get(self.hass).async_get_floor(area.floor_id)
 
+        username = await self._resolve_authenticated_username(options, user_input)
+
         template_str = options.get(
             CONF_CONTEXT_INJECTION_TEMPLATE, DEFAULT_CONTEXT_INJECTION_TEMPLATE
         )
         try:
             rendered = template.Template(template_str, self.hass).async_render(
-                {"device": device, "area": area, "floor": floor},
+                {"device": device, "area": area, "floor": floor, "username": username},
                 parse_result=False,
             )
         except Exception as err:
@@ -567,7 +605,10 @@ class OpenAIBaseLLMEntity(Entity):
         self._current_conversation_id = chat_log.conversation_id
 
         messages = _convert_content_to_param(chat_log.content)
-        messages = self._maybe_inject_context(messages, options, user_input)
+        self._tag_user_turn(
+            messages, await self._resolve_authenticated_username(options, user_input)
+        )
+        messages = await self._maybe_inject_context(messages, options, user_input)
 
         model = options.get(CONF_CHAT_MODEL, "")
         if not model:
@@ -634,6 +675,18 @@ class OpenAIBaseLLMEntity(Entity):
         if options.get(CONF_PASS_SESSION_ID) and chat_log.conversation_id:
             metadata = model_args.setdefault("metadata", {})  # type: ignore[typeddict-item]
             metadata.setdefault("session_id", chat_log.conversation_id)
+
+        # User id (per-profile toggle): expose the authenticated user behind
+        # this request as metadata.user_id, unless one was set explicitly via
+        # custom parameters. Voice-satellite runs carry no user (the core
+        # starts them with context=None), so nothing is sent for those.
+        if (
+            options.get(CONF_PASS_USER_ID)
+            and user_input is not None
+            and user_input.context.user_id
+        ):
+            metadata = model_args.setdefault("metadata", {})  # type: ignore[typeddict-item]
+            metadata.setdefault("user_id", user_input.context.user_id)
 
         tools: list[ToolParam] = []
         if chat_log.llm_api:
