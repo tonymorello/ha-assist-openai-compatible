@@ -11,6 +11,7 @@ from openai import OpenAIError
 from homeassistant.components import stt
 from homeassistant.const import CONF_PROMPT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.chat_session import current_session
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_CHAT_MODEL, DEFAULT_STT_PROMPT
@@ -204,6 +205,20 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
         options = self.subentry.data
         client = self.entry.runtime_data
 
+        # Session correlation: the assist pipeline runs inside HA's
+        # chat_session context, so the current conversation id identifies the
+        # source of this utterance. Send it both as a header (gateways
+        # rewrite client headers; the audio adapter accepts the variants) and
+        # as a form field (survives request re-serialization) — the adapter
+        # scopes its best-speaker ratchet to it, so a weaker later take can
+        # never downgrade the attribution the prompt reads. Outside a chat
+        # session (plain API calls) nothing is sent and the adapter keeps its
+        # unscoped bucket.
+        kwargs: dict[str, Any] = {}
+        if session := current_session.get():
+            kwargs["extra_headers"] = {"x-session-id": session.conversation_id}
+            kwargs["extra_body"] = {"session_id": session.conversation_id}
+
         try:
             response = await client.audio.transcriptions.create(
                 model=options[CONF_CHAT_MODEL],
@@ -211,6 +226,7 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
                 response_format="json",
                 language=metadata.language.split("-")[0],
                 prompt=options.get(CONF_PROMPT, DEFAULT_STT_PROMPT),
+                **kwargs,
             )
         except OpenAIError:
             _LOGGER.exception("Error during STT")
