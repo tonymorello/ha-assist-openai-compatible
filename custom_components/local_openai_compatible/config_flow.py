@@ -593,9 +593,13 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             # Only a Chat Completions profile stores its dialect; the default
             # dialect stores nothing, so created and migrated profiles keep one
             # minimal options shape ("unset stores nothing", as everywhere
-            # else in this flow).
+            # else in this flow). Removal must clear the stored options too:
+            # on reconfigure `options` starts from the saved data, and the
+            # save writes merged options — popping only from user_input lets a
+            # stored 'chat' survive a save back to Responses.
             if user_input.get(CONF_API_DIALECT, DIALECT_RESPONSES) == DIALECT_RESPONSES:
                 user_input.pop(CONF_API_DIALECT, None)
+                options.pop(CONF_API_DIALECT, None)
 
             # Merge before validating: a step that re-renders after an error
             # suggests from `options`, so an unmerged submit reappears as
@@ -1190,7 +1194,12 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                     user_input[CONF_REQUEST_PARAMETERS]
                 )
             if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
+                # "Unset stores nothing": HA submits an empty optional field
+                # as absent, so clearing it must also remove the previously
+                # stored mapping from options — merged options are what the
+                # save writes.
                 user_input.pop(CONF_REQUEST_PARAMETERS, None)
+                options.pop(CONF_REQUEST_PARAMETERS, None)
             if CONF_TTS_WORD_SUBSTITUTIONS in user_input:
                 if error := validate_yaml_field(
                     user_input[CONF_TTS_WORD_SUBSTITUTIONS]

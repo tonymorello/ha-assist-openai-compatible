@@ -16,17 +16,21 @@ from custom_components.local_openai_compatible.config_flow import (
 from custom_components.local_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
+    CONF_API_DIALECT,
     CONF_IMAGE_MODEL,
     CONF_MAX_TOOL_CALLS,
     CONF_MAX_TOKENS,
     CONF_REASONING_EFFORT,
     CONF_RECOMMENDED,
+    CONF_REQUEST_PARAMETERS,
     CONF_TEMPERATURE,
     CONF_TOP_P,
     CONF_TTS_SPEED,
     CONF_TTS_STREAM_AUDIO,
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
+    DIALECT_CHAT,
+    DIALECT_RESPONSES,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
     DEFAULT_STT_NAME,
@@ -901,3 +905,98 @@ async def test_subentry_reconfigure_tool_call_cap(
     assert subentry.data[CONF_MAX_TOOL_CALLS] == 3
     assert isinstance(subentry.data[CONF_MAX_TOOL_CALLS], int)
 
+
+
+async def _reconfigure_dialect(
+    hass: HomeAssistant, mock_config_entry, subentry, dialect: str
+) -> None:
+    """Drive the non-recommended conversation flow, submitting a dialect."""
+    # No models patch here: mock_init_component keeps GET /models mocked for
+    # the whole test, which is what the post-save entry reload runs against.
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {
+            CONF_RECOMMENDED: False,
+            CONF_CHAT_MODEL: "gpt-5",
+            CONF_PROMPT: "Hello",
+            CONF_LLM_HASS_API: ["assist"],
+            CONF_API_DIALECT: dialect,
+        },
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "additional"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {}
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "model"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {CONF_REASONING_EFFORT: "low"}
+    )
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+
+async def test_subentry_reconfigure_dialect_back_to_default(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """The wire dialect updates in both directions.
+
+    Back to the Responses default stores nothing — but a stored
+    'chat' must actually be REMOVED: the flow saves merged options, so
+    popping only from user_input lets the old dialect survive the save.
+    """
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_API_DIALECT: DIALECT_CHAT},
+    )
+    await hass.async_block_till_done()
+
+    await _reconfigure_dialect(hass, mock_config_entry, subentry, DIALECT_RESPONSES)
+    assert CONF_API_DIALECT not in subentry.data
+
+    # Forward direction still stores the deliberate deviation.
+    await _reconfigure_dialect(hass, mock_config_entry, subentry, DIALECT_CHAT)
+    assert subentry.data[CONF_API_DIALECT] == DIALECT_CHAT
+
+
+async def test_tts_reconfigure_clears_request_parameters(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Clearing the request-parameters field removes the stored mapping.
+
+    HA submits an empty optional field as absent, and the flow saves merged
+    options — so the stored value must be dropped from options too, or a
+    cleared field silently re-persists itself.
+    """
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
+    ][0]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**RECOMMENDED_TTS_OPTIONS, CONF_REQUEST_PARAMETERS: {"speaker": "jinx"}},
+    )
+    await hass.async_block_till_done()
+
+    with patch(
+        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        flow = await mock_config_entry.start_subentry_reconfigure_flow(
+            hass, subentry.subentry_id
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            flow["flow_id"], {CONF_CHAT_MODEL: "qwen3-tts-clone"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert CONF_REQUEST_PARAMETERS not in subentry.data
