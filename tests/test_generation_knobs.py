@@ -10,9 +10,12 @@ from homeassistant.components import conversation
 from homeassistant.core import Context, HomeAssistant
 
 from custom_components.local_openai_compatible.const import (
+    CONF_API_DIALECT,
     CONF_CHAT_MODEL,
     CONF_INCLUDE_PRIOR_THINKING,
     CONF_MAX_HISTORY_ROUNDS,
+    CONF_REASONING_ONLY_FIRST,
+    DIALECT_CHAT,
     EVENT_GENERATION_COMPLETE,
 )
 from custom_components.local_openai_compatible.entity import (
@@ -252,7 +255,11 @@ async def test_knobs_round_trip_through_config_flow(
     mock_config_entry: MockConfigEntry,
     mock_init_component,
 ) -> None:
-    """Explicit knob values survive the flow; defaults and blanks do not."""
+    """Explicit knob values survive the flow; defaults and blanks do not.
+
+    The reasoning toggles live on the model step with the effort dropdown;
+    the replay toggle is only rendered for the Chat dialect that consumes it.
+    """
     from homeassistant.data_entry_flow import FlowResultType
 
     subentry = _conversation_subentry(mock_config_entry)
@@ -260,30 +267,37 @@ async def test_knobs_round_trip_through_config_flow(
         hass, subentry.subentry_id
     )
     result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {"prompt": "keep it short", "recommended": False}
+        flow["flow_id"],
+        {
+            "prompt": "keep it short",
+            CONF_API_DIALECT: DIALECT_CHAT,
+            "recommended": False,
+        },
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "additional"
 
     result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {
-            CONF_MAX_HISTORY_ROUNDS: 0,
-            CONF_INCLUDE_PRIOR_THINKING: False,
-        },
+        flow["flow_id"], {CONF_MAX_HISTORY_ROUNDS: 0}
     )
-    while result["type"] is FlowResultType.FORM:
-        result = await hass.config_entries.subentries.async_configure(
-            flow["flow_id"], {}
-        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "model"
+
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {CONF_REASONING_ONLY_FIRST: True, CONF_INCLUDE_PRIOR_THINKING: False},
+    )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
 
     assert subentry.data[CONF_MAX_HISTORY_ROUNDS] == 0
+    assert subentry.data[CONF_REASONING_ONLY_FIRST] is True
     assert subentry.data[CONF_INCLUDE_PRIOR_THINKING] is False
 
-    # Second pass: leave everything at defaults/blank — nothing extra is stored.
+    # Second pass: HA fills unsubmitted fields from the schema default —
+    # which is the stored value — so a checked toggle re-stays checked and a
+    # stored deviation survives a form nobody touched. Toggling off removes.
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
@@ -291,16 +305,16 @@ async def test_knobs_round_trip_through_config_flow(
         flow["flow_id"], {"prompt": "keep it short", "recommended": False}
     )
     result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {CONF_INCLUDE_PRIOR_THINKING: True},
+        flow["flow_id"], {}
     )
-    while result["type"] is FlowResultType.FORM:
-        result = await hass.config_entries.subentries.async_configure(
-            flow["flow_id"], {}
-        )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {CONF_REASONING_ONLY_FIRST: False}
+    )
     await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert CONF_INCLUDE_PRIOR_THINKING not in subentry.data
-    # The additional step starts from stored data: a blank trim field keeps
-    # the previously stored value rather than clearing it.
+    assert CONF_REASONING_ONLY_FIRST not in subentry.data
+    # Untouched fields stay as they were: the stored opt-out of the replay
+    # and the trim.
+    assert subentry.data[CONF_INCLUDE_PRIOR_THINKING] is False
     assert subentry.data[CONF_MAX_HISTORY_ROUNDS] == 0

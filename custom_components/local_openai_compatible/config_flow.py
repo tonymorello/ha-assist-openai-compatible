@@ -494,6 +494,24 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 default_name = DEFAULT_CONVERSATION_NAME
             step_schema[vol.Required(CONF_NAME, default=default_name)] = str
 
+        # Wire dialect first: the wire the profile speaks shapes how the rest
+        # of the wizard reads. The Responses API shape is this layer's native
+        # language; Chat Completions serves endpoints that never grew
+        # /v1/responses (llama.cpp-class servers, older vLLM). Per-profile,
+        # so one gateway can front endpoints of different ages.
+        step_schema[
+            vol.Optional(
+                CONF_API_DIALECT,
+                default=options.get(CONF_API_DIALECT, DIALECT_RESPONSES),
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                options=[DIALECT_RESPONSES, DIALECT_CHAT],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_API_DIALECT,
+            )
+        )
+
         if self._subentry_type == "conversation":
             step_schema.update(
                 {
@@ -520,23 +538,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         step_schema[
             vol.Optional(CONF_CHAT_MODEL, default=default_model(model_ids))
         ] = model_field(model_ids)
-
-        # Wire dialect: the Responses API shape is this layer's native
-        # language; Chat Completions serves endpoints that never grew
-        # /v1/responses (llama.cpp-class servers, older vLLM). Per-profile,
-        # so one gateway can front endpoints of different ages.
-        step_schema[
-            vol.Optional(
-                CONF_API_DIALECT,
-                default=options.get(CONF_API_DIALECT, DIALECT_RESPONSES),
-            )
-        ] = SelectSelector(
-            SelectSelectorConfig(
-                options=[DIALECT_RESPONSES, DIALECT_CHAT],
-                mode=SelectSelectorMode.DROPDOWN,
-                translation_key=CONF_API_DIALECT,
-            )
-        )
 
         step_schema[
             vol.Required(CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False))
@@ -666,13 +667,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_MAX_TOOL_CALLS,
                         default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
                     ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
-                    # Reasoning is kept on the first request of a turn only;
-                    # follow-up tool-loop requests send it disabled. Backends
-                    # that reject the disable fall back to the configured value.
-                    vol.Optional(
-                        CONF_REASONING_ONLY_FIRST,
-                        default=options.get(CONF_REASONING_ONLY_FIRST, False),
-                    ): BooleanSelector(),
                     # Voice follow-up controls. The two tool toggles default to
                     # on (matching current deployments); only a deliberate
                     # opt-out is stored. always-follow-up forces the mic open
@@ -700,17 +694,11 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     # (tool rounds stay intact, the current request always
                     # rides). Blank = full history; 0 = current round only.
                     # The absence of the key IS the off state, so the field
-                    # carries no default.
+                    # carries no default. A plain box — round counts are typed,
+                    # not slid.
                     vol.Optional(CONF_MAX_HISTORY_ROUNDS): NumberSelector(
-                        NumberSelectorConfig(min=0, max=48, step=1)
+                        NumberSelectorConfig(min=0, max=48, step=1, mode="box")
                     ),
-                    # Replay earlier thinking to Chat-dialect servers as
-                    # reasoning_content. On by default (Qwen3-class llama.cpp
-                    # builds expect it); off for servers that reject the field.
-                    vol.Optional(
-                        CONF_INCLUDE_PRIOR_THINKING,
-                        default=options.get(CONF_INCLUDE_PRIOR_THINKING, True),
-                    ): BooleanSelector(),
                 }
             )
 
@@ -750,8 +738,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 user_input[CONF_MAX_TOOL_CALLS] = int(user_input[CONF_MAX_TOOL_CALLS])
             if user_input.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS) == DEFAULT_MAX_TOOL_CALLS:
                 drop(CONF_MAX_TOOL_CALLS)
-            if not user_input.get(CONF_REASONING_ONLY_FIRST):
-                drop(CONF_REASONING_ONLY_FIRST)
             if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
                 drop(CONF_ALWAYS_FOLLOW_UP)
             # Default-on toggle: store only a deliberate opt-out.
@@ -763,9 +749,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 user_input[CONF_MAX_HISTORY_ROUNDS] = int(
                     user_input[CONF_MAX_HISTORY_ROUNDS]
                 )
-            # Default-on replay: store only a deliberate opt-out.
-            if user_input.get(CONF_INCLUDE_PRIOR_THINKING, True):
-                drop(CONF_INCLUDE_PRIOR_THINKING)
             # Tool toggles default to on: store only an explicit opt-out.
             if user_input.get(CONF_ENABLE_SILENT_RESPONSES, True):
                 drop(CONF_ENABLE_SILENT_RESPONSES)
@@ -816,11 +799,43 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             ),
         }
 
+        if self._subentry_type == "conversation":
+            # Reasoning behaviour travels with the reasoning knob itself.
+            step_schema.update(
+                {
+                    # Reasoning is kept on the first request of a turn only;
+                    # follow-up tool-loop requests send it disabled. Backends
+                    # that reject the disable fall back to the configured value.
+                    vol.Optional(
+                        CONF_REASONING_ONLY_FIRST,
+                        default=options.get(CONF_REASONING_ONLY_FIRST, False),
+                    ): BooleanSelector(),
+                }
+            )
+            if options.get(CONF_API_DIALECT, DIALECT_RESPONSES) == DIALECT_CHAT:
+                # Chat-dialect only: replay earlier turns' thinking as
+                # reasoning_content. On by default (Qwen3-class llama.cpp
+                # builds expect it); off for servers that reject the field.
+                step_schema[
+                    vol.Optional(
+                        CONF_INCLUDE_PRIOR_THINKING,
+                        default=options.get(CONF_INCLUDE_PRIOR_THINKING, True),
+                    )
+                ] = BooleanSelector()
+
         if user_input is not None:
             # "default" sends nothing: store only a deliberate choice.
             if user_input.get(CONF_REASONING_EFFORT, DEFAULT_REASONING_EFFORT) == DEFAULT_REASONING_EFFORT:
                 user_input.pop(CONF_REASONING_EFFORT, None)
                 options.pop(CONF_REASONING_EFFORT, None)
+            # Thinking toggles: off / default-on store nothing (a field not
+            # submitted reads as its default, as elsewhere in this flow).
+            if not user_input.get(CONF_REASONING_ONLY_FIRST, False):
+                user_input.pop(CONF_REASONING_ONLY_FIRST, None)
+                options.pop(CONF_REASONING_ONLY_FIRST, None)
+            if user_input.get(CONF_INCLUDE_PRIOR_THINKING, True):
+                user_input.pop(CONF_INCLUDE_PRIOR_THINKING, None)
+                options.pop(CONF_INCLUDE_PRIOR_THINKING, None)
             if CONF_IMAGE_MODEL in user_input and not user_input.get(CONF_IMAGE_MODEL):
                 # Image generation stays unconfigured until a model is picked.
                 user_input.pop(CONF_IMAGE_MODEL, None)

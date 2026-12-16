@@ -121,12 +121,10 @@
             "max_tool_calls": "Tool call limit per request",
             "pass_session_id": "Pass session id",
             "pass_user_id": "Pass user id",
-            "reasoning_only_first": "Think only on first turn",
             "request_parameters": "Custom request parameters",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_history_rounds": "History rounds to keep",
-            "include_prior_thinking": "Replay prior thinking"
+            "max_history_rounds": "History rounds to keep"
           },
           "data_description": {
             "always_follow_up": "Force the microphone to reopen after every answer, like Echo devices, instead of relying on answers ending in a question. The model can still close the conversation with stop_talking.",
@@ -138,10 +136,8 @@
             "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
             "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
-            "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
             "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals).",
-            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round.",
-            "include_prior_thinking": "Send earlier turns' thinking back to the server as the assistant message's reasoning_content field. llama.cpp-class Qwen3 builds expect it to continue reasoning; servers that reject the field (e.g. Gemma) should turn this off. Applies only to the Chat Completions dialect."
+            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
           },
           "title": "Additional settings"
         },
@@ -162,10 +158,14 @@
         },
         "model": {
           "data": {
-            "reasoning_effort": "Reasoning effort"
+            "reasoning_effort": "Reasoning effort",
+            "reasoning_only_first": "Think only on first turn",
+            "include_prior_thinking": "Replay prior thinking"
           },
           "data_description": {
-            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it."
+            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it.",
+            "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
+            "include_prior_thinking": "Send earlier turns' thinking back to the server as the assistant message's reasoning_content field. llama.cpp-class Qwen3 builds expect it to continue reasoning; servers that reject the field (e.g. Gemma) should turn this off. Applies only to the Chat Completions dialect."
           },
           "title": "Model-specific options"
         }
