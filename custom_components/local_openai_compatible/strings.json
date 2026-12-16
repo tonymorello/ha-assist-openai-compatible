@@ -124,7 +124,8 @@
             "request_parameters": "Custom request parameters",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_history_rounds": "History rounds to keep"
+            "max_history_rounds": "History rounds to keep",
+            "custom_headers": "Profile HTTP headers"
           },
           "data_description": {
             "always_follow_up": "Force the microphone to reopen after every answer, like Echo devices, instead of relying on answers ending in a question. The model can still close the conversation with stop_talking.",
@@ -137,7 +138,8 @@
             "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals).",
-            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
+            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round.",
+            "custom_headers": "Headers for this profile only, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header instead of overriding it. Values render as Jinja templates with conversation_id available, as at provider level."
           },
           "title": "Additional settings"
         },

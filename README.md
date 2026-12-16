@@ -31,7 +31,9 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
   tool calling, and the option set that the shape actually supports: model,
   temperature, top-p, max tokens, reasoning effort, context injection, custom request
   parameters and custom headers (entered as YAML mappings — typed values and nested
-  objects are sent as written, string values render as Jinja templates per request),
+  objects are sent as written, string values render as Jinja templates per request;
+  profile headers override provider headers of the same name — HTTP names are
+  case-insensitive — and an empty value drops the inherited one),
   session-id metadata, tool-call budget, history trimming (send at most N previous
   conversation rounds, tool rounds kept whole — for small-context servers), prior
   reasoning replay toggle for the Chat dialect, and a
@@ -138,6 +140,7 @@ Values entered as Jinja render per request. The scope depends on the field:
 | Field | Variables beyond Home Assistant's template environment |
 | --- | --- |
 | Custom headers (entry) | `conversation_id` |
+| Custom headers (profile) | `conversation_id` — merged over the entry's: same name overrides, empty value drops |
 | Request parameters (conversation endpoint) | none |
 | Request parameters (TTS endpoint) | `voice`, `speed` |
 

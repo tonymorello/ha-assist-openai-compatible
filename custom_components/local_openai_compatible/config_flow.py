@@ -651,6 +651,16 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_REQUEST_PARAMETERS,
                         default="",
                     ): TemplateSelector(),
+                    # Per-profile HTTP headers: same YAML mapping shape as the
+                    # entry-level ones. A header here overrides the entry
+                    # header of the same name (HTTP names are
+                    # case-insensitive); an empty value drops the inherited
+                    # one. Values render as Jinja with conversation_id, same
+                    # as the entry-level field.
+                    vol.Optional(
+                        CONF_CUSTOM_HEADERS,
+                        default="",
+                    ): TemplateSelector(),
                     vol.Optional(
                         CONF_PASS_SESSION_ID,
                         default=options.get(CONF_PASS_SESSION_ID, False),
@@ -729,6 +739,14 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 )
             if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 drop(CONF_REQUEST_PARAMETERS)
+            if CONF_CUSTOM_HEADERS in user_input:
+                if error := validate_yaml_field(user_input[CONF_CUSTOM_HEADERS]):
+                    errors[CONF_CUSTOM_HEADERS] = error
+                user_input[CONF_CUSTOM_HEADERS] = yaml_field_text(
+                    user_input[CONF_CUSTOM_HEADERS]
+                )
+            if not parse_mapping(user_input.get(CONF_CUSTOM_HEADERS)):
+                drop(CONF_CUSTOM_HEADERS)
             if not user_input.get(CONF_PASS_SESSION_ID):
                 drop(CONF_PASS_SESSION_ID)
             # NumberSelector hands floats; the cap is an int and range()

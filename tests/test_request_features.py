@@ -277,6 +277,112 @@ async def test_custom_header_template_error_sends_empty(
     assert headers["x-bad"] == ""
 
 
+# --- Feature 2b: per-profile headers override the entry-level ones ------------
+
+
+async def test_profile_header_overrides_entry_header(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Same name wins by the profile; the entry's spelling is kept."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_CUSTOM_HEADERS: ["x-tenant=acme"]},
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await _set_chat_model(
+        hass, mock_config_entry, extra={CONF_CUSTOM_HEADERS: "X-Tenant: nova"}
+    )
+
+    await _mock_response(
+        mock_create_stream,
+        create_message_item(id="msg_A", text="Hello!", output_index=0),
+    )
+    await _converse(hass, mock_config_entry.entry_id, "hi")
+
+    headers = mock_create_stream.call_args.kwargs["extra_headers"]
+    assert headers == {"x-tenant": "nova"}
+
+
+async def test_profile_empty_value_drops_inherited_header(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """An empty profile value removes the inherited header, not replaces it."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_CUSTOM_HEADERS: ["x-tenant=acme", "x-keep=on"],
+        },
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await _set_chat_model(
+        hass, mock_config_entry, extra={CONF_CUSTOM_HEADERS: "x-tenant:"}
+    )
+
+    await _mock_response(
+        mock_create_stream,
+        create_message_item(id="msg_A", text="Hello!", output_index=0),
+    )
+    await _converse(hass, mock_config_entry.entry_id, "hi")
+
+    headers = mock_create_stream.call_args.kwargs["extra_headers"]
+    assert headers == {"x-keep": "on"}
+
+
+async def test_profile_only_header_is_added(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """With no entry-level headers, the profile's own are sent alone."""
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await _set_chat_model(
+        hass, mock_config_entry, extra={CONF_CUSTOM_HEADERS: "x-profile: solo"}
+    )
+
+    await _mock_response(
+        mock_create_stream,
+        create_message_item(id="msg_A", text="Hello!", output_index=0),
+    )
+    await _converse(hass, mock_config_entry.entry_id, "hi")
+
+    headers = mock_create_stream.call_args.kwargs["extra_headers"]
+    assert headers == {"x-profile": "solo"}
+
+
+async def test_profile_header_renders_conversation_id(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Profile header templates share the entry-level rendering scope."""
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await _set_chat_model(
+        hass,
+        mock_config_entry,
+        extra={CONF_CUSTOM_HEADERS: 'x-conv: "{{ conversation_id }}"'},
+    )
+
+    await _mock_response(
+        mock_create_stream,
+        create_message_item(id="msg_A", text="Hello!", output_index=0),
+    )
+    await _converse(
+        hass, mock_config_entry.entry_id, "hi", conversation_id="sess-777"
+    )
+
+    headers = mock_create_stream.call_args.kwargs["extra_headers"]
+    assert headers["x-conv"] == "sess-777"
+
+
 # --- Feature 3: pass session id -> metadata.session_id ------------------------
 
 

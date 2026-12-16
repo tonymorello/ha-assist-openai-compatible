@@ -954,15 +954,18 @@ class OpenAIBaseLLMEntity(Entity):
             ).items()
         }
 
-    async def _render_custom_headers(self) -> dict[str, str]:
-        """Render entry-level custom HTTP headers per request.
-
-        Values may be Jinja templates with ``conversation_id`` in scope. A
-        template error logs a warning and sends an empty string for that header
-        rather than failing the whole request.
-        """
+    def _render_header_map(self, yaml_text: str) -> dict[str, str]:
+        """Render one YAML header mapping. Values may be Jinja templates with
+        ``conversation_id`` in scope; a template error logs a warning and
+        yields an empty string for that header rather than failing the
+        request."""
         rendered: dict[str, str] = {}
-        for key, value in parse_mapping(self.entry.data.get(CONF_CUSTOM_HEADERS)).items():
+        for key, value in parse_mapping(yaml_text).items():
+            if value is None:
+                # YAML `key:` with no value means an empty header — the
+                # profile-level drop signal — not the string "None".
+                rendered[key] = ""
+                continue
             if not isinstance(value, str):
                 # HTTP headers are strings; YAML scalars (numbers, bools) are
                 # sent as their text form.
@@ -982,6 +985,32 @@ class OpenAIBaseLLMEntity(Entity):
             else:
                 rendered[key] = str(result)
         return rendered
+
+    async def _render_custom_headers(self) -> dict[str, str]:
+        """Entry-level headers, overridden per-request by the profile's own.
+
+        HTTP header names are case-insensitive, so an override matches
+        case-insensitively and keeps the entry's spelling. An empty profile
+        value drops the inherited header instead of replacing it.
+        """
+        merged = self._render_header_map(self.entry.data.get(CONF_CUSTOM_HEADERS))
+        by_lowered = {key.lower(): key for key in merged}
+        for key, value in self._render_header_map(
+            self.subentry.data.get(CONF_CUSTOM_HEADERS)
+        ).items():
+            inherited = by_lowered.get(key.lower())
+            if value == "":
+                if inherited is not None:
+                    merged.pop(inherited)
+                    by_lowered.pop(key.lower(), None)
+            elif inherited is not None:
+                # Override under the entry's original spelling: one header,
+                # one name, the profile's value.
+                merged[inherited] = value
+            else:
+                merged[key] = value
+                by_lowered[key.lower()] = key
+        return merged
 
     async def _async_handle_chat_log(  # noqa: C901
         self,
