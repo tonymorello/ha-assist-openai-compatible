@@ -31,7 +31,9 @@ vulnerabilities, and the integration is built against the 2026.12 LLM API regist
   `local_openai_compatible_generation_complete` observability event,
   `stop_talking`/`follow_up` voice controls,
   sentence-pipelined streaming TTS with per-profile pronunciation word substitutions
-  (a YAML mapping applied to the request only — chat logs keep the original words),
+  (a YAML mapping applied to the request only — chat logs keep the original words)
+  and a text-normalization toggle (default on) that rewrites markdown, emoji, tables
+  and lists into plain prose before the text reaches the speech model,
   decision-model evaluation entities.
 - Per-profile wire dialect: conversation and AI Task speak the Responses API by default
   and can be switched to Chat Completions for endpoints without `/v1/responses`.

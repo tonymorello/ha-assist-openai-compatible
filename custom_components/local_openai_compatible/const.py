@@ -90,6 +90,12 @@ CONF_TTS_SPEED = "tts_speed"
 CONF_TTS_VOICES = "tts_voices"
 CONF_TTS_STREAM_AUDIO = "tts_stream_audio"
 CONF_TTS_STREAM_SENTENCES = "tts_stream_sentences"
+# Rewrite markdown and emoji into plain prose before the text reaches the
+# speech model (per-profile). On by default — speech models read markdown
+# verbatim and a table is never speakable; only a deliberate opt-out is
+# stored. See tts_normalize.py for the rewrite rules.
+CONF_TTS_NORMALIZE_TEXT = "tts_normalize_text"
+DEFAULT_TTS_NORMALIZE_TEXT = True
 CONF_TTS_WORD_SUBSTITUTIONS = "tts_word_substitutions"
 # Replay a previous turn's thinking to Chat-dialect servers as the assistant
 # message's `reasoning_content` field (approach from

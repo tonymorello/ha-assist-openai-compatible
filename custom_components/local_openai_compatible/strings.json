@@ -221,6 +221,7 @@
             "tts_speed": "Speed",
             "tts_stream_audio": "Stream audio",
             "tts_stream_sentences": "Synthesize sentence by sentence",
+            "tts_normalize_text": "Normalize text for speech",
             "request_parameters": "Custom request parameters",
             "tts_word_substitutions": "Pronunciation substitutions",
             "custom_headers": "Custom HTTP headers"
@@ -230,6 +231,7 @@
             "tts_speed": "Speed of the generated speech",
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
+            "tts_normalize_text": "Rewrite markdown, emoji, tables and lists into plain sentences before the text reaches the speech model: headings and emphasis markers are removed, lists become plain sentences, table rows read as label followed by value, and emoji are dropped. Applies only to what is sent to the endpoint — the conversation log keeps the original text. Pronunciation substitutions apply after this rewrite",
             "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
             "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
             "custom_headers": "[%key:component::local_openai_compatible::config_subentries::conversation::step::init::data_description::custom_headers%]"
