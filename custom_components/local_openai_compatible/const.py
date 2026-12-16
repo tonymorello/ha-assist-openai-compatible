@@ -87,6 +87,7 @@ CONF_TTS_SPEED = "tts_speed"
 CONF_TTS_VOICES = "tts_voices"
 CONF_TTS_STREAM_AUDIO = "tts_stream_audio"
 CONF_TTS_STREAM_SENTENCES = "tts_stream_sentences"
+CONF_TTS_WORD_SUBSTITUTIONS = "tts_word_substitutions"
 # Streaming is what removes the wall of silence before playback; the
 # source integration measured 5+ s of dead air without it. Sentence
 # pipelining additionally starts synthesis while the agent is still

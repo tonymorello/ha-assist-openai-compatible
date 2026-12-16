@@ -67,6 +67,7 @@ from .const import (
     CONF_TTS_STREAM_AUDIO,
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
+    CONF_TTS_WORD_SUBSTITUTIONS,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONTEXT_INJECTION_TEMPLATE,
     DEFAULT_CONVERSATION_NAME,
@@ -1051,6 +1052,16 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                     CONF_REQUEST_PARAMETERS,
                     default="",
                 ): TemplateSelector(),
+                # Pronunciation substitutions: a YAML mapping of word ->
+                # notation applied to the text sent to the speech model
+                # only. The chat log keeps the original words. Unset
+                # stores nothing.
+                vol.Optional(
+                    CONF_TTS_WORD_SUBSTITUTIONS,
+                    default="",
+                ): TextSelector(
+                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
+                ),
             }
         )
 
@@ -1063,6 +1074,17 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 )
             if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 user_input.pop(CONF_REQUEST_PARAMETERS, None)
+            if CONF_TTS_WORD_SUBSTITUTIONS in user_input:
+                if error := validate_yaml_field(
+                    user_input[CONF_TTS_WORD_SUBSTITUTIONS]
+                ):
+                    errors[CONF_TTS_WORD_SUBSTITUTIONS] = error
+            if not user_input.get(CONF_TTS_WORD_SUBSTITUTIONS):
+                # "Unset stores nothing": HA drops empty optional inputs from
+                # user_input, so clearing the field must also remove the
+                # previously stored mapping from options.
+                user_input.pop(CONF_TTS_WORD_SUBSTITUTIONS, None)
+                options.pop(CONF_TTS_WORD_SUBSTITUTIONS, None)
             # HA drops empty optional inputs from user_input, so clearing the
             # prompt would otherwise leave the previously stored value in place.
             # "Unset stores nothing": remove from user_input AND options.

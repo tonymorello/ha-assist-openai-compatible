@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator, Mapping
 import logging
+import re
 from typing import TYPE_CHECKING, Any, override
 
 # openai.resources.audio resolves lazily on the first client.audio access.
@@ -33,6 +34,7 @@ from .const import (
     CONF_TTS_STREAM_AUDIO,
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
+    CONF_TTS_WORD_SUBSTITUTIONS,
     DEFAULT_TTS_STREAM_AUDIO,
     DEFAULT_TTS_STREAM_SENTENCES,
     RECOMMENDED_TTS_SPEED,
@@ -41,6 +43,7 @@ from .entity import OpenAIBaseLLMEntity
 from .pcm_wav import delivery_format, pcm_as_wav, sniff_audio, wav_header
 from .tts_streaming import PIPELINEABLE_FORMATS, pipelined_audio_stream
 from .voice_list import async_fetch_voices
+from .yaml_util import parse_mapping
 
 if TYPE_CHECKING:
     from . import OpenAIConfigEntry
@@ -48,6 +51,63 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
+
+# Pronunciation notation already present in the text is passed through
+# untouched: substitutions apply to prose, never inside bracketed spans.
+_TAG_SPAN_RE = re.compile(r"(\[[^\]]*\])")
+
+
+def _notation(value: Any) -> str:
+    """Render a replacement value as text.
+
+    YAML parses an unquoted ``[N AH0 V EY1 AH0]`` as a flow sequence; join
+    such lists back into bracket notation so the value reaches the endpoint
+    exactly as it was typed, quoted or not.
+    """
+    if isinstance(value, list):
+        return "[" + " ".join(str(item) for item in value) + "]"
+    return str(value)
+
+
+def _apply_word_substitutions(text: str, substitutions: Mapping[str, Any]) -> str:
+    """Replace configured words with pronunciation notation.
+
+    Matching is case-insensitive and anchored to whole words, so a key never
+    fires inside another word. Longer keys are tried first, and replacement
+    text is never rescanned -- a value containing notation cannot feed a
+    second substitution. Segments already inside brackets are verbatim.
+    """
+    pairs = sorted(
+        (
+            (str(key), _notation(value))
+            for key, value in substitutions.items()
+            if str(key).strip() and _notation(value).strip()
+        ),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+    if not pairs:
+        return text
+    alternatives = []
+    for key, _value in pairs:
+        escaped = re.escape(key)
+        if key[0].isalnum():
+            escaped = rf"\b{escaped}"
+        if key[-1].isalnum():
+            escaped = rf"{escaped}\b"
+        alternatives.append(escaped)
+    pattern = re.compile("|".join(alternatives), re.IGNORECASE)
+    lowered = {key.lower(): value for key, value in pairs}
+
+    def _replace(match: re.Match[str]) -> str:
+        return lowered[match.group(0).lower()]
+
+    # re.split with a capturing group alternates: even segments are prose,
+    # odd segments are bracketed spans kept verbatim.
+    parts: list[str] = []
+    for index, segment in enumerate(_TAG_SPAN_RE.split(text)):
+        parts.append(segment if index % 2 else pattern.sub(_replace, segment))
+    return "".join(parts)
 
 
 async def async_setup_entry(
@@ -225,11 +285,17 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         An unset prompt must NOT send ``instructions`` at all: providers
         treat a non-empty instructions field as style control, and
         ``str(None)`` would send the literal word "None" as the instruction.
+
+        Word substitutions apply HERE and nowhere else: the notation rides
+        on the wire to the endpoint, while Home Assistant's chat log keeps
+        the original words.
         """
         kwargs = {
             "model": options[CONF_CHAT_MODEL],
             "voice": options[ATTR_VOICE],
-            "input": message,
+            "input": _apply_word_substitutions(
+                message, parse_mapping(options.get(CONF_TTS_WORD_SUBSTITUTIONS))
+            ),
             "speed": options.get(CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED),
             "response_format": codec,
         }

@@ -205,14 +205,16 @@
             "tts_speed": "Speed",
             "tts_stream_audio": "Stream audio",
             "tts_stream_sentences": "Synthesize sentence by sentence",
-            "request_parameters": "Custom request parameters"
+            "request_parameters": "Custom request parameters",
+            "tts_word_substitutions": "Pronunciation substitutions"
           },
           "data_description": {
             "prompt": "Control aspects of speech, including accent, emotional range, intonation, impressions, speed of speech, tone, whispering, and more",
             "tts_speed": "Speed of the generated speech",
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
-            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently."
+            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
+            "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'"
           }
         }
       }
