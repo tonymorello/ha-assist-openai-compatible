@@ -121,7 +121,7 @@ DEFAULT_STT_PROMPT = (
 # hosted tools, prompt-cache retention) are not part of the shape and were
 # removed with the official lane.
 DEFAULT_REASONING_EFFORT = "default"
-REASONING_EFFORT_OPTIONS = ["default", "off", "low", "medium", "high"]
+REASONING_EFFORT_OPTIONS = ["default", "off", "low", "medium", "high", "xhigh"]
 
 RECOMMENDED_CONVERSATION_OPTIONS = {
     CONF_RECOMMENDED: True,

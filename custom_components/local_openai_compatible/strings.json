@@ -163,7 +163,7 @@
             "include_prior_thinking": "Replay prior thinking"
           },
           "data_description": {
-            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it.",
+            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it. Levels above the server's vocabulary are the server's problem: it clamps or rejects.",
             "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
             "include_prior_thinking": "Send earlier turns' thinking back to the server as the assistant message's reasoning_content field. llama.cpp-class Qwen3 builds expect it to continue reasoning; servers that reject the field (e.g. Gemma) should turn this off. Applies only to the Chat Completions dialect."
           },
@@ -280,7 +280,8 @@
         "low": "[%key:common::state::low%]",
         "medium": "[%key:common::state::medium%]",
         "minimal": "Minimal",
-        "off": "Off (disable thinking)"
+        "off": "Off (disable thinking)",
+        "xhigh": "XHigh"
       }
     }
   }
