@@ -77,6 +77,7 @@
         },
         "init": {
           "data": {
+            "api_dialect": "[%key:component::local_openai_compatible::config_subentries::conversation::step::init::data::api_dialect%]",
             "chat_model": "[%key:common::generic::model%]",
             "name": "[%key:common::config_flow::data::name%]",
             "recommended": "[%key:component::local_openai_compatible::config_subentries::conversation::step::init::data::recommended%]"
@@ -141,6 +142,7 @@
         },
         "init": {
           "data": {
+            "api_dialect": "Wire dialect",
             "chat_model": "[%key:common::generic::model%]",
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
             "name": "[%key:common::config_flow::data::name%]",
@@ -148,6 +150,7 @@
             "recommended": "Recommended model settings"
           },
           "data_description": {
+            "api_dialect": "Responses is this integration's native wire format. Chat Completions is for endpoints that never serve /v1/responses (llama.cpp-class servers, older vLLM); reasoning replay and image generation require Responses.",
             "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name.",
             "prompt": "Instruct how the LLM should respond. This can be a template."
           }
@@ -251,6 +254,12 @@
     }
   },
   "selector": {
+    "api_dialect": {
+      "options": {
+        "chat": "Chat Completions",
+        "responses": "Responses (default)"
+      }
+    },
     "content_injection_method": {
       "options": {
         "assistant": "Assistant",

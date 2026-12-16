@@ -150,14 +150,17 @@ A template that produces a number keeps its type, so the request body receives
 
 ## Endpoint compatibility
 
-This is the important caveat. This integration speaks OpenAI's **Responses API**, not Chat
-Completions, so a server that only implements `/v1/chat/completions` **will not work**
-for conversation or AI Task.
+This integration speaks OpenAI's **Responses API** natively. Conversation and AI Task
+profiles also offer a **Chat Completions** wire dialect (an endpoint dropdown when you
+add or edit the profile) for servers that do not implement `/v1/responses` —
+the request, the stream, and the tool round trip are translated on the wire. Streaming,
+tool calls, usage accounting and structured output carry over; the Responses-only bits
+that Chat Completions has no equivalent for (`store`, encrypted reasoning) are dropped.
 
 | Feature | Endpoint the server must implement |
 | --- | --- |
 | Setup / connection test | `GET /v1/models` |
-| Conversation, AI Task | `POST /v1/responses` |
+| Conversation, AI Task | `POST /v1/responses`, or `POST /v1/chat/completions` when the profile is set to the Chat dialect |
 | Text-to-speech | `POST /v1/audio/speech` |
 | Speech-to-text | `POST /v1/audio/transcriptions` |
 

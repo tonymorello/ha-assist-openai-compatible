@@ -42,8 +42,11 @@ from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     CONF_ALWAYS_FOLLOW_UP,
+    CONF_API_DIALECT,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
+    DIALECT_CHAT,
+    DIALECT_RESPONSES,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTENT_INJECTION_ROLES,
     CONF_CONTEXT_INJECTION_TEMPLATE,
@@ -516,6 +519,23 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             vol.Optional(CONF_CHAT_MODEL, default=default_model(model_ids))
         ] = model_field(model_ids)
 
+        # Wire dialect: the Responses API shape is this layer's native
+        # language; Chat Completions serves endpoints that never grew
+        # /v1/responses (llama.cpp-class servers, older vLLM). Per-profile,
+        # so one gateway can front endpoints of different ages.
+        step_schema[
+            vol.Optional(
+                CONF_API_DIALECT,
+                default=options.get(CONF_API_DIALECT, DIALECT_RESPONSES),
+            )
+        ] = SelectSelector(
+            SelectSelectorConfig(
+                options=[DIALECT_RESPONSES, DIALECT_CHAT],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_API_DIALECT,
+            )
+        )
+
         step_schema[
             vol.Required(CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False))
         ] = bool
@@ -525,6 +545,13 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         if user_input is not None:
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
+
+            # Only a Chat Completions profile stores its dialect; the default
+            # dialect stores nothing, so created and migrated profiles keep one
+            # minimal options shape ("unset stores nothing", as everywhere
+            # else in this flow).
+            if user_input.get(CONF_API_DIALECT, DIALECT_RESPONSES) == DIALECT_RESPONSES:
+                user_input.pop(CONF_API_DIALECT, None)
 
             # Merge before validating: a step that re-renders after an error
             # suggests from `options`, so an unmerged submit reappears as

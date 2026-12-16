@@ -28,6 +28,8 @@ vulnerabilities, and the integration is built against the 2026.12 LLM API regist
   sentence-pipelined streaming TTS with per-profile pronunciation word substitutions
   (a YAML mapping applied to the request only — chat logs keep the original words),
   decision-model evaluation entities.
+- Per-profile wire dialect: conversation and AI Task speak the Responses API by default
+  and can be switched to Chat Completions for endpoints without `/v1/responses`.
 - Config entries written by earlier builds migrate automatically (entry minor 9:
   `api_mode` and the removed OpenAI-only option keys are dropped; entry minor 10:
   stored `key=value` pair lists become YAML text).

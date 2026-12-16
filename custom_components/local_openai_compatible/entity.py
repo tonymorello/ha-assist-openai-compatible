@@ -34,12 +34,17 @@ from openai.types.responses import (
     ResponseReasoningSummaryTextDeltaEvent,
     ResponseStreamEvent,
     ResponseTextDeltaEvent,
+    ResponseUsage,
     ToolChoiceTypesParam,
     ToolParam,
 )
 from openai.types.responses.response_create_params import (
     Reasoning,
     ResponseCreateParamsStreaming,
+)
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
 )
 from openai.types.responses.response_input_param import (
     FunctionCallOutput,
@@ -68,7 +73,10 @@ from homeassistant.util import slugify
 
 from .const import (
     DEFAULT_REASONING_EFFORT,
+    CONF_API_DIALECT,
     CONF_CHAT_MODEL,
+    DIALECT_CHAT,
+    DIALECT_RESPONSES,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTEXT_INJECTION_TEMPLATE,
     CONTENT_INJECTION_GUARD,
@@ -391,6 +399,322 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
             raise HomeAssistantError(f"Endpoint response error: {event.message}")
 
 
+# ---------------------------------------------------------------------------
+# Chat Completions dialect.
+#
+# A per-profile alternative for endpoints that serve /v1/chat/completions but
+# not /v1/responses (llama.cpp-class servers, older vLLM). The whole rest of
+# this module speaks the Responses shape, so the dialect is implemented here
+# as a translation layer: request args are converted down, and the chat chunk
+# stream is re-synthesized into Responses-shaped events so `_transform_stream`
+# and the tool loop below it stay dialect-agnostic.
+# ---------------------------------------------------------------------------
+
+
+def _chat_messages_from_input(items: ResponseInputParam | str) -> list[dict[str, Any]]:
+    """Convert Responses input items into Chat Completions messages."""
+    if isinstance(items, str):
+        return [{"role": "user", "content": items}]
+    messages: list[dict[str, Any]] = []
+
+    def last_assistant_with_tool_calls() -> dict[str, Any] | None:
+        if messages and messages[-1]["role"] == "assistant" and "tool_calls" in messages[-1]:
+            return messages[-1]
+        return None
+
+    for item in items:
+        item_type = item.get("type")
+        if item_type == "message":
+            message = cast(EasyInputMessageParam, item)
+            # Chat Completions has no `developer` role; it is the same
+            # top-authority channel as `system` there.
+            role = "system" if message["role"] == "developer" else message["role"]
+            content: Any = message["content"]
+            if isinstance(content, list):
+                parts: list[dict[str, Any]] = []
+                for part in content:
+                    if part["type"] == "input_text":
+                        parts.append({"type": "text", "text": part["text"]})
+                    elif part["type"] == "input_image":
+                        parts.append(
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": part["image_url"]},
+                            }
+                        )
+                    elif part["type"] == "input_file":
+                        file_item = cast(ResponseInputFileParam, part)
+                        parts.append(
+                            {
+                                "type": "file",
+                                "file": {
+                                    "filename": file_item["filename"],
+                                    "file_data": file_item["file_data"],
+                                },
+                            }
+                        )
+                content = parts
+            messages.append({"role": role, "content": content})
+        elif item_type == "function_call":
+            call = cast(ResponseFunctionToolCallParam, item)
+            assistant = last_assistant_with_tool_calls()
+            entry = {
+                "id": call["call_id"],
+                "type": "function",
+                "function": {"name": call["name"], "arguments": call["arguments"]},
+            }
+            if assistant is None:
+                messages.append(
+                    {"role": "assistant", "content": None, "tool_calls": [entry]}
+                )
+            else:
+                assistant["tool_calls"].append(entry)
+        elif item_type == "function_call_output":
+            output = cast(FunctionCallOutput, item)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": output["call_id"],
+                    "content": output["output"],
+                }
+            )
+        # Reasoning items have no Chat Completions equivalent to replay;
+        # encrypted reasoning is a Responses-only continuation mechanism.
+    return messages
+
+
+def _chat_kwargs_from_model_args(
+    model_args: ResponseCreateParamsStreaming | dict[str, Any],
+) -> dict[str, Any]:
+    """Convert one built Responses request into Chat Completions kwargs."""
+    chat_kwargs: dict[str, Any] = {
+        "model": model_args["model"],
+        "messages": _chat_messages_from_input(model_args["input"]),
+        "stream": True,
+        # Usage arrives on the final chunk only when asked for; the trace
+        # stats keep working in this dialect.
+        "stream_options": {"include_usage": True},
+    }
+    if "max_output_tokens" in model_args:
+        chat_kwargs["max_tokens"] = model_args["max_output_tokens"]
+    if "user" in model_args:
+        chat_kwargs["user"] = model_args["user"]
+    for sampling in ("top_p", "temperature"):
+        if sampling in model_args:
+            chat_kwargs[sampling] = model_args[sampling]
+    if reasoning := model_args.get("reasoning"):
+        # The Responses shape only ever sets `effort`; Chat Completions
+        # accepts the same vocabulary as a flat `reasoning_effort`.
+        chat_kwargs["reasoning_effort"] = reasoning["effort"]
+    if text := model_args.get("text"):
+        fmt = text.get("format")
+        if fmt and fmt["type"] == "json_schema":
+            chat_kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": fmt["name"],
+                    "schema": fmt["schema"],
+                    "strict": fmt.get("strict", True),
+                },
+            }
+    tools: list[dict[str, Any]] = []
+    for tool in model_args.get("tools", []):
+        if tool["type"] == "function":
+            function_tool = cast(FunctionToolParam, tool)
+            tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": function_tool["name"],
+                        "description": function_tool["description"],
+                        "parameters": function_tool["parameters"],
+                        "strict": function_tool.get("strict", False),
+                    },
+                }
+            )
+        # image_generation is a hosted Responses tool with no chat
+        # equivalent; the request-level guard rejects that combination.
+    if tools:
+        chat_kwargs["tools"] = tools
+    # `metadata` is a Responses kwarg; this dialect carries whatever identity
+    # the request had (session_id/user_id, custom metadata) in the raw body,
+    # where llama.cpp-class servers can still log it.
+    extra_body = dict(model_args.get("extra_body", {}))  # type: ignore[typeddict-item]
+    if metadata := model_args.get("metadata"):
+        extra_body["metadata"] = metadata
+    if extra_body:
+        chat_kwargs["extra_body"] = extra_body
+    return chat_kwargs
+
+
+def _synth_response(
+    model: str,
+    status: Literal["completed", "incomplete"],
+    usage: Any,
+    incomplete_reason: str | None = None,
+) -> Response:
+    """Build the Response object a completed/incomplete event must carry."""
+    mapped_usage: ResponseUsage | None = None
+    if usage is not None:
+        mapped_usage = ResponseUsage(
+            input_tokens=usage.prompt_tokens,
+            input_tokens_details=InputTokensDetails(
+                cached_tokens=getattr(
+                    getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0
+                )
+                or 0,
+            ),
+            output_tokens=usage.completion_tokens,
+            output_tokens_details=OutputTokensDetails(
+                reasoning_tokens=getattr(
+                    getattr(usage, "completion_tokens_details", None),
+                    "reasoning_tokens",
+                    0,
+                )
+                or 0
+            ),
+            total_tokens=usage.total_tokens,
+        )
+    return Response(
+        id="chat-synth",
+        object="response",
+        created_at=0,
+        model=model,
+        output=[],
+        parallel_tool_calls=True,
+        tool_choice="auto",
+        tools=[],
+        status=status,
+        incomplete_details=(
+            {"reason": incomplete_reason} if incomplete_reason else None
+        ),
+        usage=mapped_usage,
+    )
+
+
+async def _chat_stream_as_events(
+    stream: Any,
+) -> AsyncGenerator[ResponseStreamEvent]:
+    """Re-synthesize a Chat Completions chunk stream as Responses events."""
+    sequence = 0
+    tool_calls: dict[int, ResponseFunctionToolCall] = {}
+    accumulated: dict[int, str] = {}
+    usage: Any = None
+    model = ""
+
+    async for chunk in stream:
+        if chunk.usage is not None:
+            usage = chunk.usage
+        model = chunk.model or model
+        if not chunk.choices:
+            continue
+        choice = chunk.choices[0]
+        delta = choice.delta
+
+        # llama.cpp-class servers report thinking as `reasoning_content`;
+        # surface it as HA thinking (never replayed — chat has no
+        # reasoning continuation).
+        if reasoning_text := getattr(delta, "reasoning_content", None):
+            sequence += 1
+            yield ResponseReasoningSummaryTextDeltaEvent(
+                type="response.reasoning_summary_text.delta",
+                delta=reasoning_text,
+                item_id="reasoning-synth",
+                output_index=0,
+                summary_index=0,
+                sequence_number=sequence,
+            )
+
+        if delta.content:
+            sequence += 1
+            yield ResponseTextDeltaEvent(
+                type="response.output_text.delta",
+                delta=delta.content,
+                content_index=0,
+                item_id="msg-synth",
+                logprobs=[],
+                output_index=0,
+                sequence_number=sequence,
+            )
+
+        for tool_delta in delta.tool_calls or []:
+            index = tool_delta.index or 0
+            call = tool_calls.get(index)
+            if call is None:
+                call = ResponseFunctionToolCall(
+                    type="function_call",
+                    call_id=tool_delta.id or f"call_{index}",
+                    name=tool_delta.function.name if tool_delta.function else "",
+                    arguments="",
+                    status="in_progress",
+                )
+                tool_calls[index] = call
+                accumulated[index] = ""
+                sequence += 1
+                yield ResponseOutputItemAddedEvent(
+                    type="response.output_item.added",
+                    item=call,
+                    output_index=0,
+                    sequence_number=sequence,
+                )
+            if tool_delta.function and tool_delta.function.arguments:
+                # `_transform_stream` accumulates onto the item object we
+                # handed it; keep a separate buffer for the Done event so
+                # arguments are not appended twice.
+                accumulated[index] += tool_delta.function.arguments
+                sequence += 1
+                yield ResponseFunctionCallArgumentsDeltaEvent(
+                    type="response.function_call_arguments.delta",
+                    delta=tool_delta.function.arguments,
+                    item_id=call.call_id,
+                    output_index=0,
+                    sequence_number=sequence,
+                )
+
+        if choice.finish_reason is not None:
+            for index, call in tool_calls.items():
+                call.status = "completed"
+                sequence += 1
+                yield ResponseFunctionCallArgumentsDoneEvent(
+                    type="response.function_call_arguments.done",
+                    arguments=accumulated[index],
+                    item_id=call.call_id,
+                    name=call.name,
+                    output_index=0,
+                    sequence_number=sequence,
+                )
+            sequence += 1
+            if choice.finish_reason == "length":
+                yield ResponseIncompleteEvent(
+                    type="response.incomplete",
+                    response=_synth_response(
+                        model, "incomplete", usage, "max_output_tokens"
+                    ),
+                    sequence_number=sequence,
+                )
+            else:
+                yield ResponseCompletedEvent(
+                    type="response.completed",
+                    response=_synth_response(model, "completed", usage),
+                    sequence_number=sequence,
+                )
+
+
+async def _create_stream(
+    client: Any,
+    model_args: ResponseCreateParamsStreaming | dict[str, Any],
+    dialect: str,
+) -> AsyncStream[ResponseStreamEvent] | Any:
+    """Issue one streaming request in the profile's dialect."""
+    if dialect == "chat":
+        return _chat_stream_as_events(
+            await client.chat.completions.create(
+                **_chat_kwargs_from_model_args(model_args)
+            )
+        )
+    return await client.responses.create(**model_args)
+
+
 class OpenAIBaseLLMEntity(Entity):
     """Conversation agent for an OpenAI-shaped endpoint."""
 
@@ -615,6 +939,9 @@ class OpenAIBaseLLMEntity(Entity):
             raise HomeAssistantError(
                 "No chat model configured for this profile"
             )
+        # Wire dialect (per-profile): the Responses shape is the default;
+        # Chat Completions serves endpoints without /v1/responses.
+        dialect = options.get(CONF_API_DIALECT, DIALECT_RESPONSES)
         model_args = ResponseCreateParamsStreaming(
             model=model,
             input=messages,
@@ -696,6 +1023,11 @@ class OpenAIBaseLLMEntity(Entity):
             ]
 
         if force_image:
+            if dialect == DIALECT_CHAT:
+                raise HomeAssistantError(
+                    "Image generation is a hosted Responses tool; it requires "
+                    "the Responses wire dialect"
+                )
             image_model = options.get(CONF_IMAGE_MODEL)
             if not image_model:
                 raise HomeAssistantError(
@@ -824,7 +1156,7 @@ class OpenAIBaseLLMEntity(Entity):
                 followup_override_active = True
 
             try:
-                stream = await client.responses.create(**model_args)
+                stream = await _create_stream(client, model_args, dialect)
 
                 content_stream = chat_log.async_add_delta_content_stream(
                     self.entity_id,
@@ -979,7 +1311,7 @@ class OpenAIBaseLLMEntity(Entity):
                 }
             ]
             try:
-                stream = await client.responses.create(**final_args)
+                stream = await _create_stream(client, final_args, dialect)
                 async for _ in chat_log.async_add_delta_content_stream(
                     self.entity_id,
                     _transform_stream(chat_log, stream),
