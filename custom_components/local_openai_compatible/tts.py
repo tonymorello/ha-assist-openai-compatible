@@ -5,11 +5,6 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, override
 
-# openai.resources.audio resolves lazily on the first client.audio access.
-# That resolution is a blocking import, so it is triggered here — during
-# integration setup — instead of inside the event loop on the first speech
-# request.
-import openai.resources.audio  # noqa: F401 -- imported for its side effect
 from openai import OpenAIError
 from propcache.api import cached_property
 

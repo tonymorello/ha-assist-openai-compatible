@@ -5,8 +5,19 @@ from __future__ import annotations
 from typing import Any
 from types import MappingProxyType
 
+# The openai SDK resolves resource accessors (client.audio, client.responses, …)
+# through PEP 562 stubs: the first attribute access runs import_module inside
+# the event loop, which Home Assistant's blocking-operations checker flags.
+# The leaf imports below warm sys.modules; the stubs additionally cache their
+# resolutions in module globals only after a first attribute access, which
+# _warm_openai_resources() performs here — at integration import time, in the
+# loader's executor — so no runtime path can reach import_module at all.
 import openai
-
+import openai.resources.audio.speech
+import openai.resources.audio.transcriptions
+import openai.resources.chat.completions.completions
+import openai.resources.models
+import openai.resources.responses.responses
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
@@ -36,6 +47,29 @@ from .const import (
     RECOMMENDED_TTS_OPTIONS,
 )
 from .yaml_util import dump_mapping, parse_mapping
+
+
+def _warm_openai_resources() -> None:
+    """Resolve the openai SDK's lazy resource stubs off the event loop.
+
+    The stubs' module globals cache a symbol only after its first attribute
+    access, which on a live integration happens inside the event loop on the
+    first request — a blocking import_module HA flags. Touching every resource
+    path our entities use here (module import runs in the loader's executor)
+    fills those caches; afterwards attribute access is pure lookup.
+    """
+    client = openai.AsyncOpenAI(api_key="warm-up", base_url="http://warm-up.invalid")
+    _warm = (
+        client.chat.completions,
+        client.models,
+        client.responses,
+        client.audio.speech,
+        client.audio.transcriptions,
+    )
+    del _warm
+
+
+_warm_openai_resources()
 
 # Option keys removed with the official lane (their CONF_ constants are gone
 # from const.py); migration drops them from stored subentry data.

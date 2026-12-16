@@ -42,3 +42,6 @@ are no compatibility shims for older releases.
 - Config entries written by earlier builds migrate automatically (entry minor 9:
   `api_mode` and the removed OpenAI-only option keys are dropped; entry minor 10:
   stored `key=value` pair lists become YAML text).
+- The openai SDK's lazily-resolved resource modules are pre-imported when the
+  integration is loaded (in the loader's executor), so no first request ever runs
+  a blocking `import_module` inside Home Assistant's event loop.
