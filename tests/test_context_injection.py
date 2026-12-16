@@ -208,7 +208,7 @@ async def test_broken_template_is_an_error_not_silently_dropped(
     assert mock_create_stream.call_args is None  # request never went out
 
 
-def test_no_injection_when_last_item_is_not_user() -> None:
+async def test_no_injection_when_last_item_is_not_user() -> None:
     """Mid-tool-loop requests must never be disturbed."""
     from custom_components.local_openai_compatible.entity import OpenAIBaseLLMEntity
 
@@ -228,7 +228,7 @@ def test_no_injection_when_last_item_is_not_user() -> None:
     class _Stub:
         hass = None
 
-    out = OpenAIBaseLLMEntity._maybe_inject_context(
+    out = await OpenAIBaseLLMEntity._maybe_inject_context(
         _Stub(), messages, {"content_injection_method": "developer"}, None
     )
     assert out == messages

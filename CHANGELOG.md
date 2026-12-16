@@ -9,6 +9,9 @@ First release of the standalone repository: a layer that speaks the OpenAI Respo
 **shape** against any compatible endpoint — LiteLLM, vLLM, llama.cpp, your own gateway —
 and no vendor conventions.
 
+Requires **Home Assistant 2026.12.0 or newer**: earlier releases carry known
+vulnerabilities, and the integration is built against the 2026.12 LLM API registry.
+
 - Conversation agent, AI Task, STT and TTS entities; model discovery from the endpoint
   itself (`/v1/models` filtered by capability, `/v1/audio/voices` for speakers)
 - Reasoning effort as a single knob (server default sends nothing; off sends

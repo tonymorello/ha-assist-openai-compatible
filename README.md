@@ -39,7 +39,7 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
 
 ## Requirements
 
-- Home Assistant **2026.9.0** or newer
+- Home Assistant **2026.12.0** or newer
 - An OpenAI-compatible endpoint (see [Endpoint compatibility](#endpoint-compatibility))
 
 ## Installation
@@ -215,7 +215,7 @@ Home Assistant integration and is not affiliated with or endorsed by OpenAI.
 
 ## Development
 
-Requires Python 3.14+ (Home Assistant 2026.9's floor).
+Requires Python 3.14+ (Home Assistant 2026.12's floor).
 
 ```bash
 pip install -r requirements_test.txt

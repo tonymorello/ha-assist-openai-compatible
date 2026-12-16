@@ -800,11 +800,14 @@ async def test_reauth_preserves_base_url(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("current_llm_apis", "suggested_llm_apis", "expected_options"),
     [
-        ("assist", ["assist"], ["assist"]),
-        (["assist"], ["assist"], ["assist"]),
-        ("non-existent", [], ["assist"]),
-        (["non-existent"], [], ["assist"]),
-        (["assist", "non-existent"], ["assist"], ["assist"]),
+        # HA 2026.12 registers the built-in agent's `homeassistant` control
+        # API alongside the assist pipeline; the flow lists what the
+        # registry actually offers. Minimum HA version is 2026.12 (hacs.json).
+        ("assist", ["assist"], ["assist", "homeassistant"]),
+        (["assist"], ["assist"], ["assist", "homeassistant"]),
+        ("non-existent", [], ["assist", "homeassistant"]),
+        (["non-existent"], [], ["assist", "homeassistant"]),
+        (["assist", "non-existent"], ["assist"], ["assist", "homeassistant"]),
     ],
 )
 async def test_reconfigure_conversation_subentry_llm_api_schema(
