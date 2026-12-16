@@ -1,20 +1,22 @@
-# The integration requires Python 3.14+ and Home Assistant 2026.12.
-# The published test harness (pytest-homeassistant-custom-component, newest 0.13.375)
-# still pins HA 2026.10.4: tests that need the 2026.12-only APIs (ai_task evaluation,
-# the registry-backed LLM control API) skip or fail here until it catches up.
-# Production (VM106) runs the real 2026.12 — this gap is harness-only.
-pytest-homeassistant-custom-component>=0.13.317
-# Core's pin at the harness's HA version; the integration only sets floors
-# (openai>=2.45.0 in the manifest).
-openai==3.10.0
+# The integration requires Python 3.14.2+ and Home Assistant 2026.12.
+# pytest-homeassistant is Home Assistant's own pytest harness; it pins the core
+# exactly, so the test environment is a real 2026.12 environment — no harness
+# lag, no version-gated tests.
+pytest-homeassistant>=2026.12.0
+# Runtime import of the integration (the manifest sets the floor openai>=2.45.0;
+# pinned here so the suite exercises a known SDK surface).
+openai==3.71.0
+# ai_task evaluation (typed answers) imports it at runtime; HA core pulls it in
+# a full install, bare pytest does not.
+probatio
 
 # The manifest declares dependencies: ["conversation"], and the tests exercise
 # stt/tts too; a full HA install resolves each core component's own `requirements` at
-# runtime, but bare pytest does not, so they're pinned here to match core tag 2026.9.2's
-# homeassistant/components/{conversation,tts}/manifest.json.
-hassil==3.12.0
+# runtime, but bare pytest does not, so they're pinned here to match the manifests of
+# homeassistant/components/{conversation,ffmpeg,tts} at 2026.12.2 (the tts import
+# chain reaches ffmpeg).
 gazetteer-matcher==1.1.0
-home-assistant-intents==2026.8.28
+hassil==3.13.1
+home-assistant-intents==2026.12.1
 mutagen==1.48.1
-PyTurboJPEG==1.8.3
 ha-ffmpeg==3.2.2

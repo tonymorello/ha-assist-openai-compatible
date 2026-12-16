@@ -34,7 +34,7 @@ from custom_components.local_openai_compatible.const import (
     DOMAIN,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from . import (
     create_function_tool_call_item,

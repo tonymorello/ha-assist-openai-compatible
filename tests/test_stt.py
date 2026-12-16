@@ -25,7 +25,7 @@ from custom_components.local_openai_compatible.stt import OpenAISTTEntity
 
 from .conftest import TEST_BASE_URL
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 METADATA = stt.SpeechMetadata(
     language="en-US",

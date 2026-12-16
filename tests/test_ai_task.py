@@ -20,7 +20,7 @@ from . import (
     create_reasoning_item,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 # The generalized layer ships no default model; an AI Task profile must name
 # one before it can generate, otherwise the entity raises "No chat model

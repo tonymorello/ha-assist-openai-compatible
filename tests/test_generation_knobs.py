@@ -22,7 +22,7 @@ from custom_components.local_openai_compatible.entity import (
     _chat_messages_from_input,
     _trim_history_rounds,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from . import create_message_item
 

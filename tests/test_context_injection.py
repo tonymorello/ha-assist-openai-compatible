@@ -26,7 +26,7 @@ from custom_components.local_openai_compatible.const import (
     DOMAIN,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from . import create_message_item  # noqa: TCH004 -- test helper from conftest package
 

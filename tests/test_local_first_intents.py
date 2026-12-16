@@ -16,7 +16,7 @@ from custom_components.local_openai_compatible.const import (
     CONF_LOCAL_INTENTS_FIRST,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from . import create_message_item
 

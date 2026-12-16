@@ -44,7 +44,7 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 
 async def test_form(hass: HomeAssistant) -> None:
@@ -222,10 +222,10 @@ async def test_subentry_recommended(
 @pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (APIConnectionError(request=None), "cannot_connect"),
+        (APIConnectionError(request=httpx.Request("POST", "https://example.test/v1/responses")), "cannot_connect"),
         (
             AuthenticationError(
-                response=httpx.Response(status_code=None, request=""),
+                response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
                 body=None,
                 message=None,
             ),
@@ -233,7 +233,7 @@ async def test_subentry_recommended(
         ),
         (
             BadRequestError(
-                response=httpx.Response(status_code=None, request=""),
+                response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
                 body=None,
                 message=None,
             ),

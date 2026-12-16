@@ -20,7 +20,7 @@ from custom_components.local_openai_compatible.const import (
     CONF_MAX_TOOL_CALLS,
 )
 from custom_components.local_openai_compatible.entity import MAX_TOOL_ITERATIONS
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 MODEL = "gyro-m"
 

@@ -32,7 +32,7 @@ from . import (
     create_reasoning_item,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 
 # The generalized layer ships no default model, so a conversation profile must
@@ -87,7 +87,7 @@ async def test_entity(
     [
         (
             RateLimitError(
-                response=httpx.Response(status_code=429, request=""),
+                response=httpx.Response(429, request=httpx.Request("POST", "https://example.test/v1/responses")),
                 body=None,
                 message=None,
             ),
@@ -95,7 +95,7 @@ async def test_entity(
         ),
         (
             AuthenticationError(
-                response=httpx.Response(status_code=401, request=""),
+                response=httpx.Response(401, request=httpx.Request("POST", "https://example.test/v1/responses")),
                 body=None,
                 message=None,
             ),

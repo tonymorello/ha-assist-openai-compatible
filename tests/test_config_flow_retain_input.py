@@ -18,7 +18,7 @@ from homeassistant.const import CONF_API_KEY, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.local_openai_compatible.const import (
     CONF_BASE_URL,
@@ -55,7 +55,7 @@ async def test_main_reconfigure_error_keeps_typed_values(
         "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
-            response=httpx.Response(status_code=None, request=""),
+            response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
             body=None,
             message=None,
         ),
@@ -107,7 +107,7 @@ async def test_main_reconfigure_cleared_headers_survive_error(
         "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
-            response=httpx.Response(status_code=None, request=""),
+            response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
             body=None,
             message=None,
         ),

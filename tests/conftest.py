@@ -39,13 +39,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.syrupy import HomeAssistantSnapshotExtension
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.syrupy import HomeAssistantSnapshotExtension
 from syrupy.assertion import SnapshotAssertion
 
 from . import LITELLM_COMPLETED_INCOMPLETE
 
-pytest_plugins = "pytest_homeassistant_custom_component"
+pytest_plugins = "pytest_homeassistant"
 
 # The integration no longer assumes a vendor endpoint; the URL is plain test
 # data now. Kept pointing at the OpenAI host so the mocks (which mock
@@ -53,17 +53,11 @@ pytest_plugins = "pytest_homeassistant_custom_component"
 TEST_BASE_URL = "https://api.openai.com/v1"
 
 
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Enable loading custom integrations in all tests."""
-    return
-
-
 @pytest.fixture
 def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
     """Return the snapshot fixture with Home Assistant's extension.
 
-    Both pytest-homeassistant-custom-component and syrupy register a
+    Both pytest-homeassistant and syrupy register a
     `snapshot` fixture through the pytest11 entry point, and the plugin that
     happens to load last wins. syrupy's own fixture stores snapshots in
     `__snapshots__/`, while HomeAssistantSnapshotExtension uses `snapshots/`

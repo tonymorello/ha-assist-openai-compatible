@@ -30,16 +30,7 @@ from custom_components.local_openai_compatible.model_list import (
     async_fetch_decision_model_ids,
 )
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-# The evaluation API (typed answers, the async_evaluate helper) landed in
-# HA 2026.12; the published test harness still pins 2026.10.4, so tests that
-# need it skip until the harness catches up. The subentry flow and discovery
-# do not depend on the new API and run everywhere.
-_HAS_EVALUATION = hasattr(ai_task, "async_evaluate")
-requires_evaluation = pytest.mark.skipif(
-    not _HAS_EVALUATION, reason="ai_task evaluation API requires Home Assistant 2026.12"
-)
+from pytest_homeassistant.common import MockConfigEntry
 
 
 def _model(
@@ -153,7 +144,6 @@ def test_systemone_url_joins_under_v1() -> None:
     assert _systemone_url(client) == "http://192.0.2.10:4000/v1/systemone"
 
 
-@requires_evaluation
 def test_noul_answer_validates() -> None:
     answer = _systemone_answer(
         "urgent", {"type": "noul", "instructions": "x"}, {"type": "noul", "noul": 0.8383}
@@ -170,7 +160,6 @@ def test_noul_answer_validates() -> None:
         _systemone_answer("urgent", {"type": "noul", "instructions": "x"}, {"noul": "hot"})
 
 
-@requires_evaluation
 def test_choice_answer_validates() -> None:
     question = {
         "type": "choice",
@@ -205,7 +194,6 @@ def test_choice_answer_validates() -> None:
         )
 
 
-@requires_evaluation
 def test_score_answer_orders_probabilities_by_level() -> None:
     question = {"type": "score", "instructions": "x", "criteria": ["a", "b", "c"]}
     answer = _systemone_answer(
@@ -274,7 +262,6 @@ async def _setup_evaluator(
     return entry
 
 
-@requires_evaluation
 async def test_evaluate_end_to_end(hass: HomeAssistant) -> None:
     """The evaluate action reaches /v1/systemone and typed answers come back."""
     post = AsyncMock(
@@ -321,7 +308,6 @@ async def test_evaluate_end_to_end(hass: HomeAssistant) -> None:
     assert names == {"urgent", "route"}
 
 
-@requires_evaluation
 async def test_evaluate_custom_headers_ride_the_post(hass: HomeAssistant) -> None:
     """Profile headers reach the raw System One post; an explicit
     Authorization replaces the bearer the client built."""
@@ -357,7 +343,6 @@ async def test_evaluate_custom_headers_ride_the_post(hass: HomeAssistant) -> Non
     assert headers["Authorization"] == "Token vault"
 
 
-@requires_evaluation
 async def test_evaluate_missing_answer_is_an_error(hass: HomeAssistant) -> None:
     """A proxy that drops a question must not silently return a partial result."""
     post = AsyncMock(
@@ -380,7 +365,6 @@ async def test_evaluate_missing_answer_is_an_error(hass: HomeAssistant) -> None:
         )
 
 
-@requires_evaluation
 async def test_evaluate_connection_error_is_an_error(hass: HomeAssistant) -> None:
     post = AsyncMock(side_effect=httpx.ConnectError("down"))
     await _setup_evaluator(hass, post)

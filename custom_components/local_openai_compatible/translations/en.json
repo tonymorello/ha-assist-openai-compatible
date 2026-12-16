@@ -149,7 +149,7 @@
           "data": {
             "api_dialect": "Wire dialect",
             "chat_model": "Model",
-            "llm_hass_api": "Control Home Assistant",
+            "llm_hass_api": "AI tools",
             "name": "Name",
             "prompt": "Instructions",
             "recommended": "Recommended model settings",

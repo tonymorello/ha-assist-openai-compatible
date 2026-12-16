@@ -39,7 +39,7 @@ from custom_components.local_openai_compatible.const import (
 )
 from custom_components.local_openai_compatible.pcm_wav import wav_header
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 FETCH = "custom_components.local_openai_compatible.tts.async_fetch_voices"
 
