@@ -51,11 +51,11 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
 
 ## Installation
 
-### Marketplace (Home Assistant 2026.11 and newer)
+### Marketplace
 
 Home Assistant 2026.11 replaced HACS with the built-in
 [Marketplace](https://www.home-assistant.io/integrations/marketplace/), which moves
-existing HACS installs over by itself.
+existing HACS installs over by itself. Every supported Home Assistant release has it.
 
 1. **Settings → Marketplace → Add from link**
 2. Enter `tonymorello/ha-local-openai` under **GitHub link** and select **Add** (the
@@ -64,19 +64,14 @@ existing HACS installs over by itself.
    Marketplace asks you to
 4. **Settings → Devices & services → Add integration → Local OpenAI**
 
-### HACS (Home Assistant before 2026.11)
-
-1. HACS → ⋮ → **Custom repositories**
-2. Add `https://github.com/tonymorello/ha-local-openai`, category **Integration**
-3. Find **Local OpenAI** in HACS, download it, and restart Home Assistant
-4. **Settings → Devices & services → Add integration → Local OpenAI**
-
-Both read this repository's GitHub releases and its `hacs.json`.
+Marketplace reads this repository's GitHub releases and its `hacs.json`, which
+refuses installs on unsupported Home Assistant versions.
 
 ### Manual
 
 Copy `custom_components/local_openai_compatible/` into your Home Assistant
-`config/custom_components/` directory and restart.
+`config/custom_components/` directory and restart. Nothing enforces the version
+floor on a manual install — check **Settings → About** first.
 
 ## Configuration
 

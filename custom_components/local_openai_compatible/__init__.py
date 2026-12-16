@@ -19,11 +19,6 @@ from homeassistant.helpers import (
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType
 
-try:  # HA 2026.12+ canonical sentinel
-    from homeassistant.helpers.typing import Undefined
-except ImportError:  # older HA
-    from homeassistant.helpers.typing import UNDEFINED as Undefined
-
 from .const import (
     CONF_BASE_URL,
     CONF_CUSTOM_HEADERS,
@@ -185,22 +180,21 @@ async def async_migrate_integration(hass: HomeAssistant) -> None:
         if device is not None:
             # Device and entity registries will set the disabled_by flag to None
             # when moving a device or entity disabled by CONFIG_ENTRY to an enabled
-            # config entry, but we want to set it to USER instead,
-            # DeviceInfo's disabled_by accepts the Undefined sentinel for "leave unchanged";
-            # the sentinel instance is not expressible as a pyright type, so Any it is.
-            device_disabled_by: Any = Undefined
+            # config entry, but we want to set it to USER instead. Where the flag
+            # must stay as it is, `disabled_by` is simply omitted — spelling the
+            # "leave unchanged" sentinel would require knowing which name the
+            # running HA gives it.
+            update_kwargs: dict[str, Any] = {
+                "new_identifiers": {(DOMAIN, subentry.subentry_id)},
+                "new_config_entry_id": parent_entry.entry_id,
+                "new_config_subentry_id": subentry.subentry_id,
+            }
             if (
                 device.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
                 and not all_disabled
             ):
-                device_disabled_by = dr.DeviceEntryDisabler.USER
-            device_registry.async_update_device(
-                device.id,
-                disabled_by=device_disabled_by,
-                new_identifiers={(DOMAIN, subentry.subentry_id)},
-                new_config_entry_id=parent_entry.entry_id,
-                new_config_subentry_id=subentry.subentry_id,
-            )
+                update_kwargs["disabled_by"] = dr.DeviceEntryDisabler.USER
+            device_registry.async_update_device(device.id, **update_kwargs)
 
         if not use_existing:
             await hass.config_entries.async_remove(entry.entry_id)

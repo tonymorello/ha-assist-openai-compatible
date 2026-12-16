@@ -1,6 +1,11 @@
-# Requires Python 3.14+ (Home Assistant 2026.9 floor). Not installable on Python 3.13.
+# The integration requires Python 3.14+ and Home Assistant 2026.12.
+# The published test harness (pytest-homeassistant-custom-component, newest 0.13.375)
+# still pins HA 2026.10.4: tests that need the 2026.12-only APIs (ai_task evaluation,
+# the registry-backed LLM control API) skip or fail here until it catches up.
+# Production (VM106) runs the real 2026.12 — this gap is harness-only.
 pytest-homeassistant-custom-component>=0.13.317
-# Core 2026.10's pin; the manifest only sets a floor.
+# Core's pin at the harness's HA version; the integration only sets floors
+# (openai>=2.45.0 in the manifest).
 openai==3.10.0
 
 # The manifest declares dependencies: ["conversation"], and the tests exercise
