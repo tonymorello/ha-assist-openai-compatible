@@ -81,7 +81,11 @@
             "api_dialect": "Wire dialect",
             "chat_model": "Model",
             "name": "Name",
-            "recommended": "Recommended model settings"
+            "recommended": "Recommended model settings",
+            "custom_headers": "Custom HTTP headers"
+          },
+          "data_description": {
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
           }
         },
         "model": {
@@ -124,8 +128,7 @@
             "request_parameters": "Custom request parameters",
             "temperature": "Temperature",
             "top_p": "Top P",
-            "max_history_rounds": "History rounds to keep",
-            "custom_headers": "Profile HTTP headers"
+            "max_history_rounds": "History rounds to keep"
           },
           "data_description": {
             "always_follow_up": "Force the microphone to reopen after every answer, like Echo devices, instead of relying on answers ending in a question. The model can still close the conversation with stop_talking.",
@@ -138,8 +141,7 @@
             "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals).",
-            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round.",
-            "custom_headers": "Headers for this profile only, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header instead of overriding it. Values render as Jinja templates with conversation_id available, as at provider level."
+            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
           },
           "title": "Additional settings"
         },
@@ -150,12 +152,14 @@
             "llm_hass_api": "AI tools",
             "name": "Name",
             "prompt": "Instructions",
-            "recommended": "Recommended model settings"
+            "recommended": "Recommended model settings",
+            "custom_headers": "Custom HTTP headers"
           },
           "data_description": {
             "api_dialect": "Responses is this integration's native wire format. Chat Completions is for endpoints that never serve /v1/responses (llama.cpp-class servers, older vLLM); reasoning replay and image generation require Responses.",
             "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name.",
-            "prompt": "Instruct how the LLM should respond. This can be a template."
+            "prompt": "Instruct how the LLM should respond. This can be a template.",
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
           }
         },
         "model": {
@@ -188,11 +192,13 @@
           "data": {
             "chat_model": "Model",
             "name": "Name",
-            "prompt": "Instructions"
+            "prompt": "Instructions",
+            "custom_headers": "Custom HTTP headers"
           },
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
-            "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details."
+            "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
           }
         }
       }
@@ -216,7 +222,8 @@
             "tts_stream_audio": "Stream audio",
             "tts_stream_sentences": "Synthesize sentence by sentence",
             "request_parameters": "Custom request parameters",
-            "tts_word_substitutions": "Pronunciation substitutions"
+            "tts_word_substitutions": "Pronunciation substitutions",
+            "custom_headers": "Custom HTTP headers"
           },
           "data_description": {
             "prompt": "Control aspects of speech, including accent, emotional range, intonation, impressions, speed of speech, tone, whispering, and more",
@@ -224,7 +231,8 @@
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
             "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
-            "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'"
+            "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
           }
         }
       }
@@ -246,10 +254,12 @@
         "init": {
           "data": {
             "chat_model": "Model",
-            "name": "Name"
+            "name": "Name",
+            "custom_headers": "Custom HTTP headers"
           },
           "data_description": {
-            "chat_model": "The decision model that answers evaluation questions. Only models the endpoint describes as decision-capable are listed."
+            "chat_model": "The decision model that answers evaluation questions. Only models the endpoint describes as decision-capable are listed.",
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
           }
         }
       }

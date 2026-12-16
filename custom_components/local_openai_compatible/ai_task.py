@@ -295,6 +295,11 @@ class OpenAIEvaluateEntity(
         }
 
         client = self.entry.runtime_data
+        # Custom HTTP headers (provider merged with this profile's) ride on
+        # the raw post too; the Authorization built from the entry's key
+        # stays unless an explicitly configured header names it.
+        headers = {"Authorization": f"Bearer {client.api_key}"}
+        headers.update(self._custom_headers())
         try:
             # The SDK has no typed route for this path, so borrow its
             # underlying httpx client and pass the Authorization header
@@ -302,7 +307,7 @@ class OpenAIEvaluateEntity(
             response = await client._client.post(
                 _systemone_url(client),
                 json=body,
-                headers={"Authorization": f"Bearer {client.api_key}"},
+                headers=headers,
                 timeout=SYSTEMONE_TIMEOUT,
             )
             response.raise_for_status()

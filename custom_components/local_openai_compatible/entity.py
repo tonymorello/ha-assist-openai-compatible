@@ -108,6 +108,7 @@ from .const import (
     RECOMMENDED_TOP_P,
 )
 from .tools import FollowUpTool, StopTalkingTool
+from .headers_util import render_merged_headers
 from .yaml_util import parse_mapping
 
 if TYPE_CHECKING:
@@ -954,63 +955,22 @@ class OpenAIBaseLLMEntity(Entity):
             ).items()
         }
 
-    def _render_header_map(self, yaml_text: str) -> dict[str, str]:
-        """Render one YAML header mapping. Values may be Jinja templates with
-        ``conversation_id`` in scope; a template error logs a warning and
-        yields an empty string for that header rather than failing the
-        request."""
-        rendered: dict[str, str] = {}
-        for key, value in parse_mapping(yaml_text).items():
-            if value is None:
-                # YAML `key:` with no value means an empty header — the
-                # profile-level drop signal — not the string "None".
-                rendered[key] = ""
-                continue
-            if not isinstance(value, str):
-                # HTTP headers are strings; YAML scalars (numbers, bools) are
-                # sent as their text form.
-                rendered[key] = str(value)
-                continue
-            if "{" not in value:
-                rendered[key] = value
-                continue
-            try:
-                result = template.Template(value, self.hass).async_render(
-                    {"conversation_id": self._current_conversation_id},
-                    parse_result=False,
-                )
-            except Exception as err:
-                LOGGER.warning("Error rendering custom header '%s': %s", key, err)
-                rendered[key] = ""
-            else:
-                rendered[key] = str(result)
-        return rendered
+    def _custom_headers(self, conversation_id: str | None = None) -> dict[str, str]:
+        """Provider headers, overridden per-request by this profile's own.
 
-    async def _render_custom_headers(self) -> dict[str, str]:
-        """Entry-level headers, overridden per-request by the profile's own.
-
-        HTTP header names are case-insensitive, so an override matches
-        case-insensitively and keeps the entry's spelling. An empty profile
-        value drops the inherited header instead of replacing it.
+        Available to every endpoint entity. ``conversation_id`` overrides the
+        tracked one (the STT path knows its session without the chat log
+        having run); template scope falls back to the conversation this
+        entity last served.
         """
-        merged = self._render_header_map(self.entry.data.get(CONF_CUSTOM_HEADERS))
-        by_lowered = {key.lower(): key for key in merged}
-        for key, value in self._render_header_map(
-            self.subentry.data.get(CONF_CUSTOM_HEADERS)
-        ).items():
-            inherited = by_lowered.get(key.lower())
-            if value == "":
-                if inherited is not None:
-                    merged.pop(inherited)
-                    by_lowered.pop(key.lower(), None)
-            elif inherited is not None:
-                # Override under the entry's original spelling: one header,
-                # one name, the profile's value.
-                merged[inherited] = value
-            else:
-                merged[key] = value
-                by_lowered[key.lower()] = key
-        return merged
+        return render_merged_headers(
+            self.hass,
+            self.entry.data.get(CONF_CUSTOM_HEADERS),
+            self.subentry.data.get(CONF_CUSTOM_HEADERS),
+            self._current_conversation_id
+            if conversation_id is None
+            else conversation_id,
+        )
 
     async def _async_handle_chat_log(  # noqa: C901
         self,
@@ -1207,9 +1167,10 @@ class OpenAIBaseLLMEntity(Entity):
             else:
                 messages.insert(0, {"role": "system", "content": budget_text})
 
-        # Custom HTTP headers (entry-level), rendered per request with
-        # conversation_id in scope. Unset feature sends no extra_headers key.
-        if custom_headers := await self._render_custom_headers():
+        # Custom HTTP headers (provider-level merged with the profile's),
+        # rendered per request with conversation_id in scope. Unset feature
+        # sends no extra_headers key.
+        if custom_headers := self._custom_headers():
             model_args["extra_headers"] = custom_headers  # type: ignore[typeddict-unknown-key]
 
         last_content = chat_log.content[-1]

@@ -17,6 +17,7 @@ from openai.types.audio import Transcription
 from custom_components.local_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
+    CONF_CUSTOM_HEADERS,
     DOMAIN,
     RECOMMENDED_STT_OPTIONS,
 )
@@ -36,17 +37,31 @@ METADATA = stt.SpeechMetadata(
 )
 
 
-def _stt_entity(hass: HomeAssistant, response: Transcription) -> OpenAISTTEntity:
+def _stt_entity(
+    hass: HomeAssistant,
+    response: Transcription,
+    *,
+    entry_data: dict | None = None,
+    subentry_data: dict | None = None,
+) -> OpenAISTTEntity:
     """Build an STT entity whose client answers with `response`."""
     entry = MockConfigEntry(
         title="OpenAI",
         domain=DOMAIN,
-        data={CONF_API_KEY: "***", CONF_BASE_URL: TEST_BASE_URL},
+        data={
+            CONF_API_KEY: "***",
+            CONF_BASE_URL: TEST_BASE_URL,
+            **(entry_data or {}),
+        },
         version=2,
         minor_version=7,
         subentries_data=[
             ConfigSubentryData(
-                data={**dict(RECOMMENDED_STT_OPTIONS), CONF_CHAT_MODEL: "whisper-medium-en"},
+                data={
+                    **dict(RECOMMENDED_STT_OPTIONS),
+                    CONF_CHAT_MODEL: "whisper-medium-en",
+                    **(subentry_data or {}),
+                },
                 subentry_type="stt",
                 title="Whisper",
                 unique_id=None,
@@ -140,3 +155,33 @@ async def test_state_is_written_after_processing(
         "speaker": "tony",
         "confidence": 0.708,
     }
+
+
+async def test_custom_headers_merge_over_provider_on_transcription(
+    hass: HomeAssistant,
+) -> None:
+    """Provider and profile headers reach the transcription request; the
+    profile wins by name (HTTP names are case-insensitive)."""
+    entity = _stt_entity(
+        hass,
+        Transcription(text="hello", model="whisper-medium-en"),
+        entry_data={CONF_CUSTOM_HEADERS: ["x-tenant=acme", "x-keep=on"]},
+        subentry_data={CONF_CUSTOM_HEADERS: "X-Tenant: nova"},
+    )
+    await _process(entity)
+    headers = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs[
+        "extra_headers"
+    ]
+    assert headers == {"x-tenant": "nova", "x-keep": "on"}
+
+
+async def test_no_headers_sends_no_extra_headers(
+    hass: HomeAssistant,
+) -> None:
+    """The common case stays untouched: no extra_headers key at all."""
+    entity = _stt_entity(
+        hass, Transcription(text="hello", model="whisper-medium-en")
+    )
+    await _process(entity)
+    kwargs = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs
+    assert "extra_headers" not in kwargs

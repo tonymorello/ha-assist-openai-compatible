@@ -194,6 +194,42 @@ def yaml_prefill(stored: Any) -> str:
     return dump_mapping(parse_mapping(stored))
 
 
+def custom_headers_field(options: dict[str, Any]) -> Any:
+    """The custom-headers schema entry for the first panel of any endpoint.
+
+    Headers ride on every request this endpoint makes; provider-level
+    headers are configured on the entry itself. The profile's values
+    override the provider's by name (HTTP names are case-insensitive) and
+    an empty value drops an inherited header.
+    """
+    return {
+        vol.Optional(
+            CONF_CUSTOM_HEADERS,
+            default=yaml_prefill(options.get(CONF_CUSTOM_HEADERS, "")),
+        ): TemplateSelector()
+    }
+
+
+def process_custom_headers(
+    user_input: dict[str, Any], options: dict[str, Any], errors: dict[str, str]
+) -> None:
+    """Validate the custom-headers field and normalize what is stored.
+
+    Malformed YAML fails the form (the typed text survives for the retry);
+    an empty mapping stores nothing — clearing the field removes whatever
+    was stored before, like every unset-means-nothing field here.
+    """
+    if CONF_CUSTOM_HEADERS in user_input:
+        if error := validate_yaml_field(user_input[CONF_CUSTOM_HEADERS]):
+            errors[CONF_CUSTOM_HEADERS] = error
+        user_input[CONF_CUSTOM_HEADERS] = yaml_field_text(
+            user_input[CONF_CUSTOM_HEADERS]
+        )
+    if not parse_mapping(user_input.get(CONF_CUSTOM_HEADERS)):
+        user_input.pop(CONF_CUSTOM_HEADERS, None)
+        options.pop(CONF_CUSTOM_HEADERS, None)
+
+
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
     """Validate the user input allows us to connect.
 
@@ -543,6 +579,11 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             vol.Required(CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False))
         ] = bool
 
+        # Headers ride on every request this endpoint makes, whatever its
+        # type: the provider's own live on the entry, this field adds the
+        # profile's overrides.
+        step_schema.update(custom_headers_field(options))
+
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -567,6 +608,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             # multi-selects); the previously stored list must go with it.
             if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
                 options.pop(CONF_LLM_HASS_API)
+            process_custom_headers(user_input, options, errors)
 
             if not errors:
                 if user_input[CONF_RECOMMENDED]:
@@ -651,16 +693,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_REQUEST_PARAMETERS,
                         default="",
                     ): TemplateSelector(),
-                    # Per-profile HTTP headers: same YAML mapping shape as the
-                    # entry-level ones. A header here overrides the entry
-                    # header of the same name (HTTP names are
-                    # case-insensitive); an empty value drops the inherited
-                    # one. Values render as Jinja with conversation_id, same
-                    # as the entry-level field.
-                    vol.Optional(
-                        CONF_CUSTOM_HEADERS,
-                        default="",
-                    ): TemplateSelector(),
                     vol.Optional(
                         CONF_PASS_SESSION_ID,
                         default=options.get(CONF_PASS_SESSION_ID, False),
@@ -739,14 +771,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 )
             if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 drop(CONF_REQUEST_PARAMETERS)
-            if CONF_CUSTOM_HEADERS in user_input:
-                if error := validate_yaml_field(user_input[CONF_CUSTOM_HEADERS]):
-                    errors[CONF_CUSTOM_HEADERS] = error
-                user_input[CONF_CUSTOM_HEADERS] = yaml_field_text(
-                    user_input[CONF_CUSTOM_HEADERS]
-                )
-            if not parse_mapping(user_input.get(CONF_CUSTOM_HEADERS)):
-                drop(CONF_CUSTOM_HEADERS)
             if not user_input.get(CONF_PASS_SESSION_ID):
                 drop(CONF_PASS_SESSION_ID)
             # NumberSelector hands floats; the cap is an int and range()
@@ -954,9 +978,12 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
                 ): model_field(stt_model_ids),
             }
         )
+        # Headers ride on every transcription request this endpoint makes.
+        step_schema.update(custom_headers_field(options))
 
         if user_input is not None:
             options.update(user_input)
+            process_custom_headers(user_input, options, errors)
             if not errors:
                 if self._is_new:
                     return self.async_create_entry(
@@ -1030,11 +1057,14 @@ class OpenAISubentryEvaluateFlowHandler(ConfigSubentryFlow):
         step_schema[vol.Optional(CONF_CHAT_MODEL)] = model_field(
             await async_fetch_decision_model_ids(self._get_entry().runtime_data)
         )
+        # Headers ride on every evaluation request this endpoint makes.
+        step_schema.update(custom_headers_field(options))
 
         if user_input is not None:
             # Merge first so a rejected submit re-renders with the entered
             # name instead of the default (the form suggests from options).
             options.update(user_input)
+            process_custom_headers(user_input, options, errors)
             if not options.get(CONF_CHAT_MODEL, ""):
                 errors[CONF_CHAT_MODEL] = "empty_model"
             elif self._is_new:
@@ -1148,8 +1178,11 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 ): TemplateSelector(),
             }
         )
+        # Headers ride on every speech request this endpoint makes.
+        step_schema.update(custom_headers_field(options))
 
         if user_input is not None:
+            process_custom_headers(user_input, options, errors)
             if CONF_REQUEST_PARAMETERS in user_input:
                 if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
                     errors[CONF_REQUEST_PARAMETERS] = error

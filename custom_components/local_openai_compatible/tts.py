@@ -331,6 +331,10 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         )
         if extra_body:
             speech_kwargs["extra_body"] = extra_body
+        # Custom HTTP headers (provider merged with this profile's), same
+        # merge rules as every other endpoint. Unset sends no extra_headers.
+        if custom_headers := self._custom_headers():
+            speech_kwargs["extra_headers"] = custom_headers
         try:
             async with client.audio.speech.with_streaming_response.create(
                 **speech_kwargs

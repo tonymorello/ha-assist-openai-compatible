@@ -20,8 +20,9 @@ vulnerabilities, and the integration is built against the 2026.12 LLM API regist
 - No default endpoint or model: `base_url` is required (field description shows the
   `http://host:port/v1` shape); model fields preselect only from what the endpoint
   advertises.
-- Per-profile request parameters and custom headers (profile headers merge over
-  entry-level ones: same name overrides, empty value drops), edited as YAML
+- Per-profile request parameters and custom headers on the first panel of every
+  endpoint type (profile headers merge over entry-level ones: same name
+  overrides, empty value drops), edited as YAML
   mappings: nesting sends nested objects, numbers and booleans are sent as written,
   and string values are Jinja templates rendered per request (headers with
   `conversation_id` in scope).

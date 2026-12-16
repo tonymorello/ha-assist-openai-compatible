@@ -216,8 +216,16 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
         # unscoped bucket.
         kwargs: dict[str, Any] = {}
         body: dict[str, Any] = {}
-        if session := current_session.get():
-            kwargs["extra_headers"] = {"x-session-id": session.conversation_id}
+        session = current_session.get()
+        # Custom HTTP headers (provider merged with this profile's), same
+        # merge rules as every other endpoint. The session id below is
+        # integration-managed: an explicitly configured header of that name
+        # wins over it, otherwise the feature fills it.
+        custom_headers = self._custom_headers(
+            session.conversation_id if session else None
+        )
+        if session:
+            custom_headers.setdefault("x-session-id", session.conversation_id)
             body["session_id"] = session.conversation_id
             # Speaker pin: when the session has an authenticated owner
             # (phone/browser logged in as a user), send their username.
@@ -232,6 +240,8 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
                 # OpenAI transcription parameter and gateways consume it.
                 body["username"] = user.name or owner
             kwargs["extra_body"] = body
+        if custom_headers:
+            kwargs["extra_headers"] = custom_headers
 
         try:
             response = await client.audio.transcriptions.create(

@@ -23,6 +23,7 @@ from custom_components.local_openai_compatible.ai_task import (
 from custom_components.local_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
+    CONF_CUSTOM_HEADERS,
     DOMAIN,
 )
 from custom_components.local_openai_compatible.model_list import (
@@ -235,7 +236,12 @@ def _evaluate_response(payload: dict) -> MagicMock:
     return response
 
 
-async def _setup_evaluator(hass: HomeAssistant, post: AsyncMock) -> MockConfigEntry:
+async def _setup_evaluator(
+    hass: HomeAssistant,
+    post: AsyncMock,
+    *,
+    subentry_data: dict | None = None,
+) -> MockConfigEntry:
     """Set up an entry with one ai_task_evaluate subentry on a stub client."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -244,7 +250,7 @@ async def _setup_evaluator(hass: HomeAssistant, post: AsyncMock) -> MockConfigEn
         minor_version=7,
         subentries_data=[
             ConfigSubentryData(
-                data={CONF_CHAT_MODEL: "julia-1"},
+                data=subentry_data or {CONF_CHAT_MODEL: "julia-1"},
                 subentry_type="ai_task_evaluate",
                 title="Evaluator",
                 unique_id=None,
@@ -313,6 +319,42 @@ async def test_evaluate_end_to_end(hass: HomeAssistant) -> None:
     assert kwargs["json"]["state"].startswith("Invoice arrived")
     names = {q["name"] for q in kwargs["json"]["questions"]}
     assert names == {"urgent", "route"}
+
+
+@requires_evaluation
+async def test_evaluate_custom_headers_ride_the_post(hass: HomeAssistant) -> None:
+    """Profile headers reach the raw System One post; an explicit
+    Authorization replaces the bearer the client built."""
+    post = AsyncMock(
+        return_value=_evaluate_response(
+            {
+                "model": "julia-1",
+                "answers": {"urgent": {"type": "noul", "noul": 0.5}},
+            }
+        )
+    )
+    await _setup_evaluator(
+        hass,
+        post,
+        subentry_data={
+            CONF_CHAT_MODEL: "julia-1",
+            CONF_CUSTOM_HEADERS: "Authorization: Token vault\nx-agent: judge",
+        },
+    )
+
+    await ai_task.async_evaluate(
+        hass,
+        task_name="triage",
+        entity_id="ai_task.evaluator",
+        state="Anything",
+        questions={
+            "urgent": {"type": "noul", "instructions": "Needs action?"},
+        },
+    )
+
+    headers = post.call_args[1]["headers"]
+    assert headers["x-agent"] == "judge"
+    assert headers["Authorization"] == "Token vault"
 
 
 @requires_evaluation
