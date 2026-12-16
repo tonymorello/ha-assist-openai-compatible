@@ -68,6 +68,7 @@ from .const import (
     CONF_REQUEST_PARAMETERS,
     CONF_TEMPERATURE,
     CONF_TOP_P,
+    CONF_TTS_NORMALIZE_TEXT,
     CONF_TTS_SPEED,
     CONF_TTS_STREAM_AUDIO,
     CONF_TTS_STREAM_SENTENCES,
@@ -81,6 +82,7 @@ from .const import (
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
     DEFAULT_TTS_NAME,
+    DEFAULT_TTS_NORMALIZE_TEXT,
     DEFAULT_TTS_STREAM_AUDIO,
     DEFAULT_TTS_STREAM_SENTENCES,
     DOMAIN,
@@ -1164,6 +1166,13 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 vol.Optional(
                     CONF_TTS_STREAM_SENTENCES, default=DEFAULT_TTS_STREAM_SENTENCES
                 ): BooleanSelector(),
+                # Speech hygiene: markdown, emoji, tables and lists are
+                # rewritten into plain prose before the text reaches the
+                # speech model (see tts_normalize.py). On by default — only
+                # a deliberate opt-out is stored.
+                vol.Optional(
+                    CONF_TTS_NORMALIZE_TEXT, default=DEFAULT_TTS_NORMALIZE_TEXT
+                ): BooleanSelector(),
                 # Custom request parameters: same local multiline field as
                 # the conversation profile (one "key=value" per line);
                 # rendered values go to the speech body via extra_body.
@@ -1211,6 +1220,13 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 # previously stored mapping from options.
                 user_input.pop(CONF_TTS_WORD_SUBSTITUTIONS, None)
                 options.pop(CONF_TTS_WORD_SUBSTITUTIONS, None)
+            # Default-on toggle: store only a deliberate opt-out. Removal must
+            # clear the stored options too — on reconfigure `options` starts
+            # from the saved data, so a stored False would survive a save
+            # back to the default.
+            if user_input.get(CONF_TTS_NORMALIZE_TEXT, DEFAULT_TTS_NORMALIZE_TEXT):
+                user_input.pop(CONF_TTS_NORMALIZE_TEXT, None)
+                options.pop(CONF_TTS_NORMALIZE_TEXT, None)
             # HA drops empty optional inputs from user_input, so clearing the
             # prompt would otherwise leave the previously stored value in place.
             # "Unset stores nothing": remove from user_input AND options.

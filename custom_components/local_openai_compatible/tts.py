@@ -30,17 +30,20 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     CONF_CHAT_MODEL,
+    CONF_TTS_NORMALIZE_TEXT,
     CONF_TTS_SPEED,
     CONF_TTS_STREAM_AUDIO,
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
     CONF_TTS_WORD_SUBSTITUTIONS,
+    DEFAULT_TTS_NORMALIZE_TEXT,
     DEFAULT_TTS_STREAM_AUDIO,
     DEFAULT_TTS_STREAM_SENTENCES,
     RECOMMENDED_TTS_SPEED,
 )
 from .entity import OpenAIBaseLLMEntity
 from .pcm_wav import delivery_format, pcm_as_wav, sniff_audio, wav_header
+from .tts_normalize import normalize_for_tts
 from .tts_streaming import PIPELINEABLE_FORMATS, pipelined_audio_stream
 from .voice_list import async_fetch_voices
 from .yaml_util import parse_mapping
@@ -286,10 +289,13 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         treat a non-empty instructions field as style control, and
         ``str(None)`` would send the literal word "None" as the instruction.
 
-        Word substitutions apply HERE and nowhere else: the notation rides
-        on the wire to the endpoint, while Home Assistant's chat log keeps
-        the original words.
+        Text normalization applies HERE and nowhere else, BEFORE the
+        substitutions: prose is what gets rewritten, and notation is only
+        ever introduced afterwards. Both rewrites touch only what rides the
+        wire to the endpoint — Home Assistant's chat log keeps the original.
         """
+        if options.get(CONF_TTS_NORMALIZE_TEXT, DEFAULT_TTS_NORMALIZE_TEXT):
+            message = normalize_for_tts(message)
         kwargs = {
             "model": options[CONF_CHAT_MODEL],
             "voice": options[ATTR_VOICE],
