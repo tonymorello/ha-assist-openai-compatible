@@ -1055,13 +1055,11 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 # Pronunciation substitutions: a YAML mapping of word ->
                 # notation applied to the text sent to the speech model
                 # only. The chat log keeps the original words. Unset
-                # stores nothing.
+                # stores nothing. Same editor widget as request parameters.
                 vol.Optional(
                     CONF_TTS_WORD_SUBSTITUTIONS,
                     default="",
-                ): TextSelector(
-                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
-                ),
+                ): TemplateSelector(),
             }
         )
 
