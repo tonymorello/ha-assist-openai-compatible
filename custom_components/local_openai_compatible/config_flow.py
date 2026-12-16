@@ -58,6 +58,8 @@ from .const import (
     CONF_MAX_TOKENS,
     CONF_MAX_TOOL_CALLS,
     DEFAULT_MAX_TOOL_CALLS,
+    CONF_MAX_HISTORY_ROUNDS,
+    CONF_INCLUDE_PRIOR_THINKING,
     CONF_PASS_SESSION_ID,
     CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
@@ -694,6 +696,21 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_LOCAL_INTENTS_FIRST,
                         default=options.get(CONF_LOCAL_INTENTS_FIRST, True),
                     ): BooleanSelector(),
+                    # History trim: send at most N previous conversation rounds
+                    # (tool rounds stay intact, the current request always
+                    # rides). Blank = full history; 0 = current round only.
+                    # The absence of the key IS the off state, so the field
+                    # carries no default.
+                    vol.Optional(CONF_MAX_HISTORY_ROUNDS): NumberSelector(
+                        NumberSelectorConfig(min=0, max=48, step=1)
+                    ),
+                    # Replay earlier thinking to Chat-dialect servers as
+                    # reasoning_content. On by default (Qwen3-class llama.cpp
+                    # builds expect it); off for servers that reject the field.
+                    vol.Optional(
+                        CONF_INCLUDE_PRIOR_THINKING,
+                        default=options.get(CONF_INCLUDE_PRIOR_THINKING, True),
+                    ): BooleanSelector(),
                 }
             )
 
@@ -740,6 +757,15 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             # Default-on toggle: store only a deliberate opt-out.
             if user_input.get(CONF_LOCAL_INTENTS_FIRST, True):
                 drop(CONF_LOCAL_INTENTS_FIRST)
+            # Trim is stored as written — 0 is a real choice (current round
+            # only) and an absent key is the off state, nothing to drop.
+            if CONF_MAX_HISTORY_ROUNDS in user_input:
+                user_input[CONF_MAX_HISTORY_ROUNDS] = int(
+                    user_input[CONF_MAX_HISTORY_ROUNDS]
+                )
+            # Default-on replay: store only a deliberate opt-out.
+            if user_input.get(CONF_INCLUDE_PRIOR_THINKING, True):
+                drop(CONF_INCLUDE_PRIOR_THINKING)
             # Tool toggles default to on: store only an explicit opt-out.
             if user_input.get(CONF_ENABLE_SILENT_RESPONSES, True):
                 drop(CONF_ENABLE_SILENT_RESPONSES)

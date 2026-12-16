@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 import json
 from mimetypes import guess_file_type
 from pathlib import Path
+import time
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 import openai
@@ -75,6 +76,9 @@ from .const import (
     DEFAULT_REASONING_EFFORT,
     CONF_API_DIALECT,
     CONF_CHAT_MODEL,
+    CONF_INCLUDE_PRIOR_THINKING,
+    CONF_MAX_HISTORY_ROUNDS,
+    EVENT_GENERATION_COMPLETE,
     DIALECT_CHAT,
     DIALECT_RESPONSES,
     CONF_CONTENT_INJECTION_METHOD,
@@ -411,7 +415,9 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
 # ---------------------------------------------------------------------------
 
 
-def _chat_messages_from_input(items: ResponseInputParam | str) -> list[dict[str, Any]]:
+def _chat_messages_from_input(
+    items: ResponseInputParam | str, *, include_reasoning: bool = True
+) -> list[dict[str, Any]]:
     """Convert Responses input items into Chat Completions messages."""
     if isinstance(items, str):
         return [{"role": "user", "content": items}]
@@ -478,18 +484,42 @@ def _chat_messages_from_input(items: ResponseInputParam | str) -> list[dict[str,
                     "content": output["output"],
                 }
             )
-        # Reasoning items have no Chat Completions equivalent to replay;
-        # encrypted reasoning is a Responses-only continuation mechanism.
+        elif item_type == "reasoning":
+            # llama.cpp-class servers accept an assistant message's
+            # `reasoning_content` field as replayable thinking (approach
+            # adopted from skye-harris/hass_local_openai_llm): Qwen3-class
+            # builds continue their reasoning from it, servers that do not
+            # know the field ignore it. Off for servers that reject it.
+            # Encrypted reasoning is a Responses-only continuation and is
+            # never replayed.
+            if include_reasoning:
+                thinking = "\n".join(
+                    part["text"]
+                    for part in item.get("summary", [])
+                    if isinstance(part, dict) and part.get("text")
+                )
+                if thinking:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": None,
+                            "reasoning_content": thinking,
+                        }
+                    )
     return messages
 
 
 def _chat_kwargs_from_model_args(
     model_args: ResponseCreateParamsStreaming | dict[str, Any],
+    *,
+    include_reasoning: bool = True,
 ) -> dict[str, Any]:
     """Convert one built Responses request into Chat Completions kwargs."""
     chat_kwargs: dict[str, Any] = {
         "model": model_args["model"],
-        "messages": _chat_messages_from_input(model_args["input"]),
+        "messages": _chat_messages_from_input(
+            model_args["input"], include_reasoning=include_reasoning
+        ),
         "stream": True,
         # Usage arrives on the final chunk only when asked for; the trace
         # stats keep working in this dialect.
@@ -704,15 +734,61 @@ async def _create_stream(
     client: Any,
     model_args: ResponseCreateParamsStreaming | dict[str, Any],
     dialect: str,
+    *,
+    include_reasoning: bool = True,
 ) -> AsyncStream[ResponseStreamEvent] | Any:
     """Issue one streaming request in the profile's dialect."""
     if dialect == "chat":
         return _chat_stream_as_events(
             await client.chat.completions.create(
-                **_chat_kwargs_from_model_args(model_args)
+                **_chat_kwargs_from_model_args(
+                    model_args, include_reasoning=include_reasoning
+                )
             )
         )
     return await client.responses.create(**model_args)
+
+
+def _trim_history_rounds(messages: ResponseInputParam, max_rounds: int) -> ResponseInputParam:
+    """Keep instructions plus at most `max_rounds` rounds before the current one.
+
+    Rounds are grouped at user boundaries so an assistant's tool calls and
+    their results stay one unit — servers handed orphaned tool outputs reject
+    them. The current round is always sent; leading system/developer
+    instructions are never counted or dropped. (Semantics adopted from
+    skye-harris/hass_local_openai_llm.)
+    """
+    head: list[ResponseInputItemParam] = []
+    start = 0
+    while (
+        start < len(messages)
+        and messages[start].get("type", "message") == "message"
+        and messages[start].get("role") in ("system", "developer")
+    ):
+        head.append(messages[start])
+        start += 1
+
+    rounds: list[list[ResponseInputItemParam]] = []
+    current: list[ResponseInputItemParam] = []
+    for item in messages[start:]:
+        if item.get("type", "message") == "message" and item.get("role") == "user":
+            if current:
+                rounds.append(current)
+            current = [item]
+        else:
+            current.append(item)
+    if current:
+        rounds.append(current)
+    if not rounds:
+        return messages
+
+    previous = rounds[:-1]
+    if len(previous) > max_rounds:
+        previous = previous[-max_rounds:] if max_rounds else []
+    return cast(
+        ResponseInputParam,
+        [*head, *[item for r in [*previous, rounds[-1]] for item in r]],
+    )
 
 
 class OpenAIBaseLLMEntity(Entity):
@@ -929,6 +1005,13 @@ class OpenAIBaseLLMEntity(Entity):
         self._current_conversation_id = chat_log.conversation_id
 
         messages = _convert_content_to_param(chat_log.content)
+        # History trim (per-profile): keep at most N previous rounds so small
+        # context windows stay inside the model's. Unset sends everything;
+        # an explicit 0 keeps only the current round.
+        if options.get(CONF_MAX_HISTORY_ROUNDS) is not None:
+            messages = _trim_history_rounds(
+                messages, int(options[CONF_MAX_HISTORY_ROUNDS])
+            )
         self._tag_user_turn(
             messages, await self._resolve_authenticated_username(options, user_input)
         )
@@ -1155,12 +1238,54 @@ class OpenAIBaseLLMEntity(Entity):
                 model_args["reasoning"] = {"effort": "none"}
                 followup_override_active = True
 
+            # Per-request observability: status, usage and timings are read
+            # off the event stream and fired once when the request ends,
+            # whichever way it ends. Listeners are optional; the event is a
+            # seam for log stores, not a control channel.
+            request_started = time.monotonic()
+            stats: dict[str, Any] = {
+                "status": "error",
+                "time_to_first_token_ms": None,
+                "input_tokens": None,
+                "output_tokens": None,
+            }
+
+            def _note(event: ResponseStreamEvent) -> None:
+                if stats["time_to_first_token_ms"] is None and isinstance(
+                    event, ResponseTextDeltaEvent
+                ):
+                    stats["time_to_first_token_ms"] = round(
+                        (time.monotonic() - request_started) * 1000, 1
+                    )
+                if isinstance(
+                    event,
+                    (
+                        ResponseCompletedEvent,
+                        ResponseIncompleteEvent,
+                        ResponseFailedEvent,
+                    ),
+                ):
+                    stats["status"] = event.response.status or "incomplete"
+                    if event.response.usage is not None:
+                        stats["input_tokens"] = event.response.usage.input_tokens
+                        stats["output_tokens"] = event.response.usage.output_tokens
+
+            async def _noted(raw_stream: AsyncStream[ResponseStreamEvent]):
+                async for event in raw_stream:
+                    _note(event)
+                    yield event
+
             try:
-                stream = await _create_stream(client, model_args, dialect)
+                stream = await _create_stream(
+                    client,
+                    model_args,
+                    dialect,
+                    include_reasoning=options.get(CONF_INCLUDE_PRIOR_THINKING, True),
+                )
 
                 content_stream = chat_log.async_add_delta_content_stream(
                     self.entity_id,
-                    _transform_stream(chat_log, stream),
+                    _transform_stream(chat_log, _noted(stream)),
                 )
                 turn_messages = [
                     content async for content in content_stream
@@ -1198,6 +1323,22 @@ class OpenAIBaseLLMEntity(Entity):
                     raise HomeAssistantError("Insufficient quota at the endpoint") from err
                 LOGGER.error("Error talking to the endpoint: %s", err)
                 raise HomeAssistantError("Error talking to the endpoint") from err
+            finally:
+                self.hass.bus.async_fire(
+                    EVENT_GENERATION_COMPLETE,
+                    {
+                        "entity_id": self.entity_id,
+                        "profile": self.subentry.title,
+                        "model": model_args["model"],
+                        "dialect": dialect,
+                        "conversation_id": chat_log.conversation_id,
+                        "iteration": _iteration + 1,
+                        "duration_seconds": round(
+                            time.monotonic() - request_started, 3
+                        ),
+                        **stats,
+                    },
+                )
 
             # The model asked to stop talking: acknowledge the call with a
             # success result like built-in tools, then end the turn now -- do

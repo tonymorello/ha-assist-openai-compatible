@@ -91,6 +91,18 @@ CONF_TTS_VOICES = "tts_voices"
 CONF_TTS_STREAM_AUDIO = "tts_stream_audio"
 CONF_TTS_STREAM_SENTENCES = "tts_stream_sentences"
 CONF_TTS_WORD_SUBSTITUTIONS = "tts_word_substitutions"
+# Replay a previous turn's thinking to Chat-dialect servers as the assistant
+# message's `reasoning_content` field (approach from
+# skye-harris/hass_local_openai_llm). llama.cpp-class Qwen3 builds expect it;
+# Gemma-class servers reject it. Default on — store only a deliberate opt-out.
+CONF_INCLUDE_PRIOR_THINKING = "include_prior_thinking"
+# Keep at most N previous conversation rounds in the request (rounds are
+# grouped on user boundaries so a tool round stays intact; the current round
+# is always sent). 0/unset sends the full history.
+CONF_MAX_HISTORY_ROUNDS = "max_history_rounds"
+# Emitted per completion request with usage/timings — an observability seam
+# for log stores; no listener is required.
+EVENT_GENERATION_COMPLETE = f"{DOMAIN}_generation_complete"
 # Streaming is what removes the wall of silence before playback; the
 # source integration measured 5+ s of dead air without it. Sentence
 # pipelining additionally starts synthesis while the agent is still

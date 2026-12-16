@@ -24,7 +24,10 @@ vulnerabilities, and the integration is built against the 2026.12 LLM API regist
   mappings: nesting sends nested objects, numbers and booleans are sent as written,
   and string values are Jinja templates rendered per request (headers with
   `conversation_id` in scope).
-  tool-call budget, local-intents-first, `stop_talking`/`follow_up` voice controls,
+  tool-call budget, local-intents-first, history round trimming (explicit N, blank
+  sends everything), prior-thinking replay toggle (Chat dialect),
+  `local_openai_compatible_generation_complete` observability event,
+  `stop_talking`/`follow_up` voice controls,
   sentence-pipelined streaming TTS with per-profile pronunciation word substitutions
   (a YAML mapping applied to the request only — chat logs keep the original words),
   decision-model evaluation entities.
