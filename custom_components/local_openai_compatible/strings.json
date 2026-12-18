@@ -159,7 +159,7 @@
             "api_dialect": "Responses is this integration's native wire format. Chat Completions is for endpoints that never serve /v1/responses (llama.cpp-class servers, older vLLM); reasoning replay and image generation require Responses.",
             "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name.",
             "prompt": "Instruct how the LLM should respond. This can be a template.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         },
         "model": {

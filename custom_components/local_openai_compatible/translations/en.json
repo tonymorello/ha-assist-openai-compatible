@@ -85,7 +85,7 @@
             "custom_headers": "Custom HTTP headers"
           },
           "data_description": {
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         },
         "model": {
@@ -159,7 +159,7 @@
             "api_dialect": "Responses is this integration's native wire format. Chat Completions is for endpoints that never serve /v1/responses (llama.cpp-class servers, older vLLM); reasoning replay and image generation require Responses.",
             "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name.",
             "prompt": "Instruct how the LLM should respond. This can be a template.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         },
         "model": {
@@ -198,7 +198,7 @@
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
             "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         }
       }
@@ -234,7 +234,7 @@
             "tts_normalize_text": "Rewrite markdown, emoji, tables and lists into plain sentences before the text reaches the speech model: headings and emphasis markers are removed, lists become plain sentences, table rows read as label followed by value, and emoji are dropped. Applies only to what is sent to the endpoint — the conversation log keeps the original text. Pronunciation substitutions apply after this rewrite",
             "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
             "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         }
       }
@@ -261,7 +261,7 @@
           },
           "data_description": {
             "chat_model": "The decision model that answers evaluation questions. Only models the endpoint describes as decision-capable are listed.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values containing { }."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         }
       }
