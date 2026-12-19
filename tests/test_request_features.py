@@ -954,6 +954,9 @@ async def test_request_parameters_multiline_persists_and_prefills(
         {CONF_REQUEST_PARAMETERS: typed},
     )
     assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "tools"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == "model"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.ABORT

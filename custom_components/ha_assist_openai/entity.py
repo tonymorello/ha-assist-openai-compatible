@@ -99,6 +99,7 @@ from .const import (
     CONF_TOP_P,
     TOOL_NAME_STOP_TALKING,
     TOOL_NAME_FOLLOW_UP,
+    WEB_TOOL_NAMES,
     CONF_ENABLE_SILENT_RESPONSES,
     CONF_ENABLE_FOLLOW_UP,
     DOMAIN,
@@ -108,6 +109,7 @@ from .const import (
     RECOMMENDED_TOP_P,
 )
 from .tools import FollowUpTool, StopTalkingTool
+from .tools.web import build_web_tools
 from .headers_util import render_merged_headers
 from .yaml_util import parse_mapping
 
@@ -164,6 +166,15 @@ def _format_structured_output(
     _adjust_schema(result)
 
     return result
+
+
+# Names this harness executes itself: the voice-control tools and the
+# profile's web tools. Marking them external is what keeps core's ChatLog
+# from trying llm_api.async_call_tool on tools that were never registered.
+_EXTERNAL_TOOL_NAMES = WEB_TOOL_NAMES | {
+    TOOL_NAME_STOP_TALKING,
+    TOOL_NAME_FOLLOW_UP,
+}
 
 
 def _format_tool(
@@ -355,8 +366,7 @@ async def _transform_stream(  # noqa: C901 - This is complex, but better to have
                         id=current_tool_call.call_id,
                         tool_name=current_tool_call.name,
                         tool_args=json.loads(current_tool_call.arguments),
-                        external=current_tool_call.name
-                        in (TOOL_NAME_STOP_TALKING, TOOL_NAME_FOLLOW_UP),
+                        external=current_tool_call.name in _EXTERNAL_TOOL_NAMES,
                     )
                 ]
             }
@@ -1142,6 +1152,17 @@ class OpenAIBaseLLMEntity(Entity):
                 tools.append(_format_tool(StopTalkingTool(), internal_serializer))
             if options.get(CONF_ENABLE_FOLLOW_UP, True):
                 tools.append(_format_tool(FollowUpTool(), internal_serializer))
+            # Profile web tools follow the same contract: opt-in per profile,
+            # never registered globally, marked external, executed here after
+            # the stream. A profile that enabled nothing yields no tools, so
+            # existing agents are untouched.
+            web_tools_by_name = {
+                tool.name: tool for tool in build_web_tools(options)
+            }
+            for web_tool in web_tools_by_name.values():
+                tools.append(_format_tool(web_tool, internal_serializer))
+        else:
+            web_tools_by_name = {}
         if tools:
             model_args["tools"] = tools
             # Tell the model its tool budget up front: an agent that knows
@@ -1370,6 +1391,62 @@ class OpenAIBaseLLMEntity(Entity):
                 )
                 self._voice_continue_signal = False
                 break
+
+            # Built-in web tools: run this turn's calls, answer them in the
+            # chat log, and go back to the model so it can use the results.
+            web_calls = [
+                tc
+                for content in turn_messages
+                if isinstance(content, conversation.AssistantContent)
+                and content.tool_calls
+                for tc in content.tool_calls
+                if tc.tool_name in WEB_TOOL_NAMES
+            ]
+            if web_calls:
+                llm_context = llm.LLMContext(
+                    platform=DOMAIN,
+                    context=None,
+                    language=None,
+                    assistant=DOMAIN,
+                    device_id=getattr(self, "device_id", None),
+                    agent_id=self.entity_id,
+                )
+                for tc in web_calls:
+                    tool = web_tools_by_name.get(tc.tool_name)
+                    if tool is None:
+                        result_text = f"{tc.tool_name} is not enabled for this agent."
+                    else:
+                        result = await tool.async_call(
+                            self.hass,
+                            llm.ToolInput(
+                                id=tc.id, tool_name=tc.tool_name, tool_args=tc.tool_args
+                            ),
+                            llm_context,
+                        )
+                        data = (
+                            result.data
+                            if isinstance(result, llm.ToolResult)
+                            else result
+                        )
+                        result_text = str(data.get("content", ""))
+                    chat_log.content.append(
+                        conversation.ToolResultContent(
+                            agent_id=self.entity_id,
+                            tool_call_id=tc.id,
+                            tool_name=tc.tool_name,
+                            result=llm.ToolResult(data={"content": result_text}),
+                        )
+                    )
+                    # The request messages are extended per turn from the
+                    # stream, so the answer must ride on the wire too.
+                    messages.append(
+                        FunctionCallOutput(
+                            type="function_call_output",
+                            call_id=tc.id,
+                            output=json_dumps({"content": result_text}),
+                        )
+                    )
+                continue
 
             follow_call = next(
                 (
