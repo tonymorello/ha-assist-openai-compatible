@@ -163,7 +163,7 @@
             "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network.",
             "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON containing a results array of title/url/content entries.",
             "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body below for backends that want a POST.",
-            "web_fetch_body": "Optional JSON object template; the request is then sent as a POST. Write {url} as a quoted string value, e.g. {\"url\": \"{url}\"}. Leave empty for plain GET requests.",
+            "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests.",
             "web_headers": "Optional YAML mapping of headers sent only to the endpoints above (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to these services."
           }
         },

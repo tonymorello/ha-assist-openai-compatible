@@ -979,6 +979,13 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 vol.Schema(step_schema), suggested
             ),
             errors=errors,
+            # The frontend localizes descriptions through IntlMessageFormat,
+            # which throws on any brace token it cannot resolve. Supply the
+            # template placeholders as themselves so they render literally.
+            description_placeholders={
+                "query": "{query}",
+                "url": "{url}",
+            },
         )
 
     async def async_step_model(
