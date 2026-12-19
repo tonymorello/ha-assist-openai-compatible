@@ -16,7 +16,7 @@ Re-run after editing strings.json:
 
 `common::` references resolve against the installed homeassistant package's
 own strings.json, so the text matches what Home Assistant would produce for the
-same HA version. Self-references (`component::local_openai_compatible::...`)
+same HA version. Self-references (`component::ha_assist_openai::...`)
 resolve against strings.json itself.
 """
 
@@ -28,7 +28,7 @@ import re
 import sys
 from typing import Any
 
-DOMAIN = "local_openai_compatible"
+DOMAIN = "ha_assist_openai"
 COMPONENT_DIR = Path(__file__).resolve().parent.parent / "custom_components" / DOMAIN
 STRINGS = COMPONENT_DIR / "strings.json"
 OUTPUT = COMPONENT_DIR / "translations" / "en.json"

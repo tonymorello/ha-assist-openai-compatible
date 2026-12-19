@@ -1,4 +1,4 @@
-"""Test helpers for the Local OpenAI integration."""
+"""Test helpers for the Assist OpenAI integration."""
 
 from openai.types.responses import (
     ResponseCodeInterpreterCallCodeDeltaEvent,

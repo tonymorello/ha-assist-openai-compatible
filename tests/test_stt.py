@@ -14,14 +14,14 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from openai.types.audio import Transcription
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
     DOMAIN,
     RECOMMENDED_STT_OPTIONS,
 )
-from custom_components.local_openai_compatible.stt import OpenAISTTEntity
+from custom_components.ha_assist_openai.stt import OpenAISTTEntity
 
 from .conftest import TEST_BASE_URL
 

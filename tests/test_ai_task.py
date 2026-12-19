@@ -7,8 +7,8 @@ import pytest
 import voluptuous as vol
 
 from homeassistant.components import ai_task, media_source
-from custom_components.local_openai_compatible import DOMAIN
-from custom_components.local_openai_compatible.const import CONF_CHAT_MODEL
+from custom_components.ha_assist_openai import DOMAIN
+from custom_components.ha_assist_openai.const import CONF_CHAT_MODEL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir, selector
@@ -352,7 +352,7 @@ async def test_generate_data_with_attachments(
         ),
         patch("pathlib.Path.exists", return_value=True),
         patch(
-            "custom_components.local_openai_compatible.entity.guess_file_type",
+            "custom_components.ha_assist_openai.entity.guess_file_type",
             return_value=("image/jpeg", None),
         ),
         patch("pathlib.Path.read_bytes", return_value=b"fake_image_data"),

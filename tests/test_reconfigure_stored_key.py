@@ -15,7 +15,7 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     DOMAIN,
 )
@@ -44,7 +44,7 @@ async def test_blank_key_validates_with_stored_key(
     stored_key = mock_config_entry.data[CONF_API_KEY]
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.validate_input",
+        "custom_components.ha_assist_openai.config_flow.validate_input",
         new_callable=AsyncMock,
     ) as validate:
         flow = await hass.config_entries.flow.async_configure(
@@ -76,7 +76,7 @@ async def test_typed_key_validates_with_typed_key(
     flow = await _start_reconfigure(hass, mock_config_entry)
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.validate_input",
+        "custom_components.ha_assist_openai.config_flow.validate_input",
         new_callable=AsyncMock,
     ) as validate:
         flow = await hass.config_entries.flow.async_configure(

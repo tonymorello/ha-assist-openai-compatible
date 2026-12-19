@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parent.parent
-MANIFEST = REPO / "custom_components" / "local_openai_compatible" / "manifest.json"
+MANIFEST = REPO / "custom_components" / "ha_assist_openai" / "manifest.json"
 
 # Same shape AwesomeVersion accepts and HACS sorts by, kept deliberately
 # strict: a stray "v" or a trailing ".0.0" is how tag/manifest drift starts.

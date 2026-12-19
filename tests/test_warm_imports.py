@@ -18,7 +18,7 @@ import pytest
 
 def test_integration_import_warms_openai_resource_modules() -> None:
     """Importing the integration loads the SDK modules used at runtime."""
-    import custom_components.local_openai_compatible  # noqa: F401 -- the import IS the test
+    import custom_components.ha_assist_openai  # noqa: F401 -- the import IS the test
 
     for module in (
         "openai.resources.models",
@@ -34,7 +34,7 @@ def test_client_resource_access_needs_no_imports(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """After importing the integration, client accessors resolve import-free."""
-    import custom_components.local_openai_compatible  # noqa: F401 -- the import IS the warm-up
+    import custom_components.ha_assist_openai  # noqa: F401 -- the import IS the warm-up
 
     calls: list[str] = []
     real_import_module = importlib.import_module

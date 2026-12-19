@@ -28,7 +28,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_TTS_STREAM_AUDIO,
@@ -37,11 +37,11 @@ from custom_components.local_openai_compatible.const import (
     DOMAIN,
     RECOMMENDED_TTS_OPTIONS,
 )
-from custom_components.local_openai_compatible.pcm_wav import wav_header
+from custom_components.ha_assist_openai.pcm_wav import wav_header
 
 from pytest_homeassistant.common import MockConfigEntry
 
-FETCH = "custom_components.local_openai_compatible.tts.async_fetch_voices"
+FETCH = "custom_components.ha_assist_openai.tts.async_fetch_voices"
 
 
 def _tts_entry(hass: HomeAssistant) -> MockConfigEntry:

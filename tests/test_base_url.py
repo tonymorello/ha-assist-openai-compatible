@@ -12,7 +12,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     DOMAIN,
 )
@@ -29,7 +29,7 @@ async def test_client_built_with_base_url(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
 
     with patch(
-        "custom_components.local_openai_compatible.openai.AsyncOpenAI"
+        "custom_components.ha_assist_openai.openai.AsyncOpenAI"
     ) as mock_client:
         mock_client.return_value.platform_headers = lambda: {}
         mock_client.return_value.models.list = AsyncMock()
@@ -50,7 +50,7 @@ async def test_api_key_optional(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
 
     with patch(
-        "custom_components.local_openai_compatible.openai.AsyncOpenAI"
+        "custom_components.ha_assist_openai.openai.AsyncOpenAI"
     ) as mock_client:
         mock_client.return_value.platform_headers = lambda: {}
         mock_client.return_value.models.list = AsyncMock()
@@ -76,7 +76,7 @@ async def test_migration_backfills_missing_base_url(hass: HomeAssistant) -> None
     entry.add_to_hass(hass)
 
     with patch(
-        "custom_components.local_openai_compatible.openai.AsyncOpenAI"
+        "custom_components.ha_assist_openai.openai.AsyncOpenAI"
     ) as mock_client:
         mock_client.return_value.platform_headers = lambda: {}
         mock_client.return_value.models.list = AsyncMock()
@@ -123,7 +123,7 @@ async def test_setup_checks_connection(
     entry.add_to_hass(hass)
 
     with patch(
-        "custom_components.local_openai_compatible.openai.AsyncOpenAI"
+        "custom_components.ha_assist_openai.openai.AsyncOpenAI"
     ) as mock_client:
         mock_client.return_value.platform_headers = lambda: {}
         mock_client.return_value.models.list = AsyncMock(side_effect=error)

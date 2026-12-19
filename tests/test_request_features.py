@@ -18,7 +18,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.helpers import intent, llm
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
     CONF_PASS_SESSION_ID,

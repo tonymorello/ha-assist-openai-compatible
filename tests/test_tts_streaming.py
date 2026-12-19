@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from custom_components.local_openai_compatible.pcm_wav import pcm_as_wav, wav_header
-from custom_components.local_openai_compatible.tts_streaming import (
+from custom_components.ha_assist_openai.pcm_wav import pcm_as_wav, wav_header
+from custom_components.ha_assist_openai.tts_streaming import (
     _strip_mp3_metadata,
     pipelined_audio_stream,
 )

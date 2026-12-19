@@ -1,4 +1,4 @@
-"""The Local OpenAI integration."""
+"""The Assist OpenAI integration."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ type OpenAIConfigEntry = ConfigEntry[openai.AsyncClient]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up Local OpenAI.
+    """Set up Assist OpenAI.
 
     No service definitions: image and text generation are the ai_task entity's
     actions.
@@ -107,7 +107,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> bool:
-    """Set up Local OpenAI from a config entry."""
+    """Set up Assist OpenAI from a config entry."""
     client = openai.AsyncOpenAI(
         api_key=entry.data.get(CONF_API_KEY) or PLACEHOLDER_API_KEY,
         base_url=entry.data[CONF_BASE_URL],

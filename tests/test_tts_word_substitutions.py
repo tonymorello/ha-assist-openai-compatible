@@ -8,11 +8,11 @@ longer keys win over shorter ones that would match inside them.
 
 from homeassistant.components.tts import ATTR_VOICE
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_CHAT_MODEL,
     CONF_TTS_WORD_SUBSTITUTIONS,
 )
-from custom_components.local_openai_compatible.tts import OpenAITTSEntity
+from custom_components.ha_assist_openai.tts import OpenAITTSEntity
 
 BASE = {CONF_CHAT_MODEL: "cosyvoice3-clone", ATTR_VOICE: "janet"}
 

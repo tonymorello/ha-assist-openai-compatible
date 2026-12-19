@@ -24,13 +24,13 @@ from openai.types.responses import (
 )
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_API_DIALECT,
     CONF_CHAT_MODEL,
     CONF_LOCAL_INTENTS_FIRST,
     DIALECT_CHAT,
 )
-from custom_components.local_openai_compatible.entity import (
+from custom_components.ha_assist_openai.entity import (
     _chat_kwargs_from_model_args,
     _chat_messages_from_input,
     _chat_stream_as_events,

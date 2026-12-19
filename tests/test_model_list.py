@@ -8,7 +8,7 @@ import pytest
 
 from homeassistant.helpers.selector import SelectSelector
 
-from custom_components.local_openai_compatible.model_list import (
+from custom_components.ha_assist_openai.model_list import (
     async_fetch_audio_model_ids,
     async_fetch_image_model_ids,
     async_fetch_transcription_model_ids,

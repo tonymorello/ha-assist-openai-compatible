@@ -15,7 +15,7 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from homeassistant.const import CONF_NAME
 
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CUSTOM_HEADERS,
     DOMAIN,
@@ -35,11 +35,11 @@ async def _run_user_step(
 
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):
@@ -92,7 +92,7 @@ async def test_a_second_entry_for_the_same_provider_is_allowed(
 )
 async def test_title_from_base_url(base_url: str, expected: str) -> None:
     """The host distinguishes one provider entry from another."""
-    from custom_components.local_openai_compatible.url_util import title_from_base_url
+    from custom_components.ha_assist_openai.url_util import title_from_base_url
 
     assert title_from_base_url(base_url) == expected
 
@@ -116,8 +116,8 @@ def test_yaml_fields_parse_with_one_grammar() -> None:
     """The YAML field stores its text; flow and runtime parse with one grammar.
     Legacy "key=value" pair lists still parse, so stored data from older
     builds reads the same way."""
-    from custom_components.local_openai_compatible.config_flow import yaml_field_text
-    from custom_components.local_openai_compatible.yaml_util import YAMLError, parse_mapping
+    from custom_components.ha_assist_openai.config_flow import yaml_field_text
+    from custom_components.ha_assist_openai.yaml_util import YAMLError, parse_mapping
 
     typed = (
         "X-Hermes-Session-Id: \"sylph-{{ now().strftime('%Y-%m-%d') }}\"\n\nX-Two: b=3  "
@@ -142,7 +142,7 @@ async def test_invalid_headers_yaml_shows_inline_error(hass: HomeAssistant) -> N
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     with patch(
-        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
     ) as mock_list:
         result = await hass.config_entries.flow.async_configure(
@@ -169,11 +169,11 @@ async def test_custom_headers_text_field_persists_as_yaml_text(
     )
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):
@@ -202,11 +202,11 @@ async def test_blank_headers_text_stores_nothing(hass: HomeAssistant) -> None:
     )
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):

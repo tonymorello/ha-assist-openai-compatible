@@ -10,10 +10,10 @@ import pytest
 from .conftest import TEST_BASE_URL
 
 from homeassistant import config_entries
-from custom_components.local_openai_compatible.config_flow import (
+from custom_components.ha_assist_openai.config_flow import (
     RECOMMENDED_CONVERSATION_OPTIONS,
 )
-from custom_components.local_openai_compatible.const import (
+from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_API_DIALECT,
@@ -50,7 +50,7 @@ from pytest_homeassistant.common import MockConfigEntry
 async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
     # Pretend we already set up a config entry.
-    hass.config.components.add("local_openai_compatible")
+    hass.config.components.add("ha_assist_openai")
     MockConfigEntry(
         domain=DOMAIN,
         state=config_entries.ConfigEntryState.LOADED,
@@ -64,11 +64,11 @@ async def test_form(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ) as mock_setup_entry,
     ):
@@ -120,11 +120,11 @@ async def test_duplicate_entry_is_allowed(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):
@@ -185,7 +185,7 @@ async def test_creating_conversation_subentry_not_loaded(
     """Test creating a conversation subentry when entry is not loaded."""
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     with patch(
-        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         return_value=[],
     ):
@@ -248,7 +248,7 @@ async def test_form_invalid_auth(hass: HomeAssistant, side_effect, error) -> Non
     )
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=side_effect,
     ):
@@ -502,7 +502,7 @@ async def test_creating_tts_subentry(
     assert len(mock_config_entry.subentries) == 4
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=None,
     ):
@@ -569,7 +569,7 @@ async def test_tts_reconfigure(
         s for s in mock_config_entry.subentries.values() if s.subentry_type == "tts"
     ][0]
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=None,
     ):
@@ -599,7 +599,7 @@ async def test_creating_tts_subentry_captures_voice_registry(
     old_subentries = set(mock_config_entry.subentries)
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=["janet", "jinx", "zara"],
     ) as mock_fetch_voices:
@@ -650,7 +650,7 @@ async def test_tts_reconfigure_refreshes_voice_registry(
     await hass.async_block_till_done()
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=["janet", "jinx", "zara"],
     ):
@@ -683,7 +683,7 @@ async def test_tts_reconfigure_keeps_registry_when_endpoint_silent(
     await hass.async_block_till_done()
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=None,
     ):
@@ -703,7 +703,7 @@ async def test_tts_reconfigure_keeps_registry_when_endpoint_silent(
 async def test_reauth(hass: HomeAssistant) -> None:
     """Test we can reauthenticate."""
     # Pretend we already set up a config entry.
-    hass.config.components.add("local_openai_compatible")
+    hass.config.components.add("ha_assist_openai")
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_API_KEY: "old-key", CONF_BASE_URL: TEST_BASE_URL},
@@ -718,11 +718,11 @@ async def test_reauth(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):
@@ -751,7 +751,7 @@ async def test_reauth_preserves_base_url(hass: HomeAssistant) -> None:
     silently repointed from their configured endpoint (e.g. LiteLLM) back to
     api.openai.com.
     """
-    hass.config.components.add("local_openai_compatible")
+    hass.config.components.add("ha_assist_openai")
     configured_base_url = "http://192.0.2.10:4000/v1"
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -775,11 +775,11 @@ async def test_reauth_preserves_base_url(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "custom_components.local_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
+            "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
             new_callable=AsyncMock,
         ),
         patch(
-            "custom_components.local_openai_compatible.async_setup_entry",
+            "custom_components.ha_assist_openai.async_setup_entry",
             return_value=True,
         ),
     ):
@@ -832,7 +832,7 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     await hass.async_block_till_done()
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.openai.AsyncOpenAI.models",
+        "custom_components.ha_assist_openai.config_flow.openai.AsyncOpenAI.models",
     ):
         subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
             hass, subentry.subentry_id
@@ -986,7 +986,7 @@ async def test_tts_reconfigure_clears_request_parameters(
     await hass.async_block_till_done()
 
     with patch(
-        "custom_components.local_openai_compatible.config_flow.async_fetch_voices",
+        "custom_components.ha_assist_openai.config_flow.async_fetch_voices",
         new_callable=AsyncMock,
         return_value=None,
     ):

@@ -11,7 +11,7 @@ import httpx
 import openai
 import pytest
 
-from custom_components.local_openai_compatible.voice_list import async_fetch_voices
+from custom_components.ha_assist_openai.voice_list import async_fetch_voices
 
 
 def _client(payload: object | None = None, *, error: Exception | None = None):
@@ -134,6 +134,6 @@ def test_stub_shaped_payloads_are_readable() -> None:
     model = SimpleNamespace(
         id="m", model_extra={"capabilities": {"audio_speech": True}}
     )
-    from custom_components.local_openai_compatible.model_list import _capabilities
+    from custom_components.ha_assist_openai.model_list import _capabilities
 
     assert _capabilities(model) == {"audio_speech": True}
