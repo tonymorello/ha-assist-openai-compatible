@@ -151,11 +151,11 @@
             "enable_web_fetch": "Web fetch",
             "allow_internal_urls": "Allow internal URLs",
             "web_search_url": "Search endpoint",
+            "web_search_headers": "Search request headers",
             "web_search_body": "Search request body",
             "web_fetch_url": "Fetch endpoint",
-            "web_fetch_body": "Fetch request body",
-            "web_search_headers": "Search request headers",
-            "web_fetch_headers": "Fetch request headers"
+            "web_fetch_headers": "Fetch request headers",
+            "web_fetch_body": "Fetch request body"
           },
           "data_description": {
             "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
@@ -164,11 +164,11 @@
             "enable_web_fetch": "Expose the web_fetch tool: reads one page through the fetch endpoint below as readable text, up to about 8000 characters.",
             "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network.",
             "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON carrying a results array of title/url/content entries, or a data.web array of title/url/description entries.",
+            "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
             "web_search_body": "Optional JSON object to send as the POST request body; the {query} placeholder is replaced with the query text. Leave empty for plain GET requests.",
             "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body below for backends that want a POST.",
-            "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests.",
-            "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
-            "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services."
+            "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
+            "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests."
           }
         },
         "init": {

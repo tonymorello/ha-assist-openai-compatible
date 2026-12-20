@@ -880,35 +880,38 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             # call time. Rendered even while the matching tool is off so
             # an existing endpoint stays visible and enabling the tool on
             # this same submit does not lose it.
+            # Field order groups by tool: search endpoint, search headers,
+            # search body, then fetch endpoint, fetch headers, fetch body —
+            # read top to bottom and each tool is complete before the next
+            # one starts. A body template (with {query} / {url} as a string
+            # value) turns the request into a POST to a converter-style
+            # API; without it the request is a GET on the URL template.
+            # Headers per tool: different backends carry different
+            # credentials. The model endpoint's custom headers deliberately
+            # stay with the model provider.
             vol.Optional(
                 CONF_WEB_SEARCH_URL,
                 description={"suggested_value": options.get(CONF_WEB_SEARCH_URL, "")},
             ): TextSelector(),
             vol.Optional(
-                CONF_WEB_FETCH_URL,
-                description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
-            ): TextSelector(),
-            # A JSON body template (with {query} / {url} as a string value)
-            # turns either tool into a POST to a converter-style API;
-            # without it each request is a GET on the URL template.
+                CONF_WEB_SEARCH_HEADERS,
+                default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
+            ): TemplateSelector(),
             vol.Optional(
                 CONF_WEB_SEARCH_BODY,
                 description={"suggested_value": options.get(CONF_WEB_SEARCH_BODY, "")},
             ): TemplateSelector(),
             vol.Optional(
-                CONF_WEB_FETCH_BODY,
-                description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
-            ): TemplateSelector(),
-            # Headers per web tool — different backends carry different
-            # credentials. The model endpoint's custom headers deliberately
-            # stay with the model provider.
-            vol.Optional(
-                CONF_WEB_SEARCH_HEADERS,
-                default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
-            ): TemplateSelector(),
+                CONF_WEB_FETCH_URL,
+                description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
+            ): TextSelector(),
             vol.Optional(
                 CONF_WEB_FETCH_HEADERS,
                 default=yaml_prefill(options.get(CONF_WEB_FETCH_HEADERS, "")),
+            ): TemplateSelector(),
+            vol.Optional(
+                CONF_WEB_FETCH_BODY,
+                description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
             ): TemplateSelector(),
         }
 
