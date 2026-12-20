@@ -119,6 +119,70 @@ async def test_call_api_with_toggle_reaches_server(
     assert result.data["content"].startswith("HTTP 200")
 
 
+async def test_call_api_per_call_headers_merge_and_override(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """Per-call headers ride on top of the profile's and win on conflict."""
+    calls: dict[str, Any] = {}
+
+    async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
+        calls["headers"] = headers
+        return 200, "{}"
+
+    monkeypatch.setattr(web, "http_request", fake_request)
+    options = {
+        CONF_ALLOW_INTERNAL_URLS: True,
+        CONF_WEB_HEADERS: "X-Profile: kept\nX-Both: profile",
+    }
+    result = await CallApiTool(options).async_call(
+        hass,
+        _tool_input(
+            "call_api",
+            {
+                "url": "http://10.0.0.5/api",
+                "headers": '{"Authorization": "Bearer secret", "X-Both": "call"}',
+            },
+        ),
+        _llm_context(),
+    )
+    assert calls["headers"] == {
+        "X-Profile": "kept",
+        "X-Both": "call",
+        "Authorization": "Bearer secret",
+    }
+    assert str(result.data["content"]).startswith("HTTP 200")
+
+
+async def test_call_api_headers_accepts_dict_and_rejects_bad(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    calls: dict[str, Any] = {}
+
+    async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
+        calls["headers"] = headers
+        return 200, "{}"
+
+    monkeypatch.setattr(web, "http_request", fake_request)
+    # A parsed dict works too — codecs differ across providers.
+    await CallApiTool({CONF_ALLOW_INTERNAL_URLS: True}).async_call(
+        hass,
+        _tool_input(
+            "call_api", {"url": "http://10.0.0.5/api", "headers": {"X-K": "v"}}
+        ),
+        _llm_context(),
+    )
+    assert calls["headers"] == {"X-K": "v"}
+    # Malformed input is an honest sentence, not an exception.
+    result = await CallApiTool({CONF_ALLOW_INTERNAL_URLS: True}).async_call(
+        hass,
+        _tool_input(
+            "call_api", {"url": "http://10.0.0.5/api", "headers": "not json"}
+        ),
+        _llm_context(),
+    )
+    assert result.data["content"] == "The request headers are not valid JSON."
+
+
 # ---------------------------------------------------------------------------
 # transport caps: parse before truncate (SearXNG regression, 2026-12-19)
 

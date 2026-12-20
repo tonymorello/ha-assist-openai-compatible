@@ -93,7 +93,31 @@ def validate_target_url(raw: str) -> tuple[URL, str] | None:
     return url, host
 
 
-def web_headers(hass: HomeAssistant, options: dict[str, Any]) -> dict[str, str]:
+def _parse_json_object(
+    raw: Any, label: str, *, plural: bool = False
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Accept a mapping or its JSON text, reporting failures as tool text.
+
+    Models hand arguments in whatever shape the provider's tool-call codec
+    produces — some send parsed dicts, some send JSON strings — so both are
+    accepted here rather than forcing one.
+    """
+    verb = "are" if plural else "is"
+    if isinstance(raw, dict):
+        return raw, None
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None, f"The request {label} {verb} not valid JSON."
+        if isinstance(parsed, dict):
+            return parsed, None
+    return None, f"The request {label} must be a JSON object."
+
+
+def web_headers(
+    hass: HomeAssistant, options: Mapping[str, Any]
+) -> dict[str, str]:
     """Render the profile's web-headers field.
 
     The model endpoint's custom headers are deliberately NOT merged in:
@@ -233,9 +257,10 @@ class CallApiTool(_ProfileTool):
     name = TOOL_NAME_CALL_API
     description = (
         "Make an HTTP GET or POST request to a URL and return the response "
-        "text (truncated to about 8000 characters). Use it for plain API "
-        "calls; prefer web_search and web_fetch when they are available and "
-        "fit the need."
+        "text (truncated to about 8000 characters). Optional headers is a "
+        "JSON object of request headers, for services that need an API key "
+        "or an auth token. Use it for plain API calls; prefer web_search "
+        "and web_fetch when they are available and fit the need."
     )
     parameters = probatio.Schema(
         {
@@ -244,9 +269,10 @@ class CallApiTool(_ProfileTool):
                 SelectSelectorConfig(
                     options=["GET", "POST"],
                     mode=SelectSelectorMode.DROPDOWN,
-                )
+                ),
             ),
             probatio.Optional("body"): str,
+            probatio.Optional("headers"): str,
         }
     )
 
@@ -276,22 +302,26 @@ class CallApiTool(_ProfileTool):
         raw_body = tool_input.tool_args.get("body")
         method = str(tool_input.tool_args.get("method", "GET")).upper()
         if raw_body:
-            try:
-                parsed = json.loads(raw_body)
-            except json.JSONDecodeError:
-                return llm.ToolResult(
-                    data={"content": "The request body is not valid JSON."}
-                )
-            if not isinstance(parsed, dict):
-                return llm.ToolResult(
-                    data={"content": "The request body must be a JSON object."}
-                )
+            parsed, err = _parse_json_object(raw_body, "body")
+            if err:
+                return llm.ToolResult(data={"content": err})
             json_body = parsed
+        headers = web_headers(hass, self.options)
+        raw_headers = tool_input.tool_args.get("headers")
+        if raw_headers:
+            parsed_h, err = _parse_json_object(raw_headers, "headers", plural=True)
+            if parsed_h is None:
+                return llm.ToolResult(
+                    data={"content": err or "The request headers are invalid."}
+                )
+            # Per-call headers win over the profile's: the model named the
+            # target service and its credential with full intent.
+            headers.update({str(k): str(v) for k, v in parsed_h.items()})
         status, text = await http_request(
             hass,
             str(url),
             method=method,
-            headers=web_headers(hass, self.options),
+            headers=headers,
             json_body=json_body,
         )
         if status == 0:
