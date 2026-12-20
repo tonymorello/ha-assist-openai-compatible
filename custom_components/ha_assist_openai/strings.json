@@ -34,7 +34,7 @@
         "data_description": {
           "api_key": "The API key for this endpoint. Leave blank if it does not require authentication.",
           "base_url": "The base URL of the OpenAI-compatible API, including any version path, for example http://host:port/v1. The endpoint must implement the Responses API.",
-          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping — for example X-Traffic-Id: my-value. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+          "custom_headers": "Headers sent on every request to this provider, as a YAML mapping \u2014 for example X-Traffic-Id: my-value. Values may be Jinja templates with conversation_id available; a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
           "name": "A label for this provider, for example LiteLLM. Defaults to the endpoint's host."
         },
         "description": "Connect to an OpenAI-compatible API. One entry per server or provider; you add endpoints for individual models afterwards. See the [setup notes]({instructions_url}) for what the endpoint has to support."
@@ -200,9 +200,9 @@
             "allow_internal_urls": "Allow internal URLs"
           },
           "data_description": {
-            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
+            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it \u2014 one final tool-free request lets it explain the stop in its own words.",
             "enable_call_api": "Expose the call_api tool: a general HTTP GET or POST returning the response text. It answers any documented API endpoint; the web tools share the same plumbing.",
-            "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network."
+            "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable \u2014 without this an HTTP tool lets the agent probe every service on the local network."
           },
           "sections": {
             "web_search": {
@@ -217,7 +217,7 @@
               "data_description": {
                 "enable_web_search": "Expose the web_search tool: queries the search endpoint configured here and returns a short list of title, URL and snippet.",
                 "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON carrying a results array of title/url/content entries, or a data.web array of title/url/description entries.",
-                "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
+                "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
                 "web_search_body": "Optional JSON object to send as the POST request body; the {query} placeholder is replaced with the query text. Leave empty for plain GET requests."
               }
             },
@@ -233,7 +233,7 @@
               "data_description": {
                 "enable_web_fetch": "Expose the web_fetch tool: reads one page through the fetch endpoint configured here as readable text, up to about 8000 characters.",
                 "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body in this box for backends that want a POST.",
-                "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
+                "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
                 "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests."
               }
             }
@@ -339,20 +339,30 @@
             "tts_speed": "Speed",
             "tts_stream_audio": "Stream audio",
             "tts_stream_sentences": "Synthesize sentence by sentence",
-            "tts_normalize_text": "Normalize text for speech",
-            "request_parameters": "Custom request parameters",
-            "tts_word_substitutions": "Pronunciation substitutions",
-            "custom_headers": "Custom HTTP headers"
+            "tts_normalize_text": "Normalize text for speech"
           },
           "data_description": {
             "prompt": "Control aspects of speech, including accent, emotional range, intonation, impressions, speed of speech, tone, whispering, and more",
             "tts_speed": "Speed of the generated speech",
             "tts_stream_audio": "Play audio as it is synthesised instead of waiting for the whole answer. Turn off for endpoints that corrupt streamed audio",
             "tts_stream_sentences": "Speak the first sentences while the assistant is still composing the rest. Falls back to a single request when not possible",
-            "tts_normalize_text": "Rewrite markdown, emoji, tables and lists into plain sentences before the text reaches the speech model: headings and emphasis markers are removed, lists become plain sentences, table rows read as label followed by value, and emoji are dropped. Applies only to what is sent to the endpoint — the conversation log keeps the original text. Pronunciation substitutions apply after this rewrite",
-            "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
-            "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
-            "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+            "tts_normalize_text": "Rewrite markdown, emoji, tables and lists into plain sentences before the text reaches the speech model: headings and emphasis markers are removed, lists become plain sentences, table rows read as label followed by value, and emoji are dropped. Applies only to what is sent to the endpoint \u2014 the conversation log keeps the original text. Pronunciation substitutions apply after this rewrite"
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced settings",
+              "description": "Request parameters, pronunciation substitutions and HTTP headers for the speech endpoint. Most setups need none of these.",
+              "data": {
+                "request_parameters": "Custom request parameters",
+                "tts_word_substitutions": "Pronunciation substitutions",
+                "custom_headers": "Custom HTTP headers"
+              },
+              "data_description": {
+                "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) \u2014 so one endpoint can tune each speaker differently.",
+                "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint \u2014 the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
+                "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+              }
+            }
           }
         }
       }

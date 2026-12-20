@@ -43,6 +43,7 @@ EXPECTED_SECTIONS = {
     ("conversation", "tools"): {"web_search", "web_fetch"},
     ("ai_task_data", "init"): {"headers"},
     ("ai_task_data", "additional"): {"generation"},
+    ("tts", "init"): {"advanced"},
 }
 
 
