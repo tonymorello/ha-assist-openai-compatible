@@ -118,6 +118,12 @@ WEB_REQUEST_TIMEOUT_SECONDS = 15
 # Tool output cap: pages and result lists enter the model context truncated,
 # matching what the scripted tools this feature replaces did.
 WEB_TOOL_MAX_CHARS = 8000
+# Transport safety cap on the raw response body. Tools must parse before
+# capping their model-facing output, so http_request never truncates at
+# WEB_TOOL_MAX_CHARS — a JSON document cut at 8000 chars fails json.loads
+# and the tool wrongly reports "not JSON" (found live against SearXNG's
+# ~22 KB search responses).
+WEB_RESPONSE_MAX_BYTES = 262_144
 # Search results handed to the model, newest format: "title | url | snippet".
 WEB_SEARCH_MAX_RESULTS = 6
 WEB_SEARCH_SNIPPET_CHARS = 200

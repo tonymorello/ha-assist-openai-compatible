@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Generator
-from typing import Any
+from typing import Any, Self
 from unittest.mock import AsyncMock
 
 import pytest
@@ -117,6 +117,80 @@ async def test_call_api_with_toggle_reaches_server(
     assert calls["method"] == "POST"
     assert calls["json_body"] == {"a": 1}
     assert result.data["content"].startswith("HTTP 200")
+
+
+# ---------------------------------------------------------------------------
+# transport caps: parse before truncate (SearXNG regression, 2026-12-19)
+
+
+class _FakeResponse:
+    def __init__(self, status: int, body: str) -> None:
+        self.status = status
+        self._body = body
+
+    async def text(self) -> str:
+        return self._body
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+
+class _FakeSession:
+    def __init__(self, status: int, body: str) -> None:
+        self._status = status
+        self._body = body
+
+    def request(self, method: str, url: str, **kwargs: Any) -> _FakeResponse:
+        return _FakeResponse(self._status, self._body)
+
+
+async def test_http_request_keeps_full_json_body(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A >8000-char search JSON must survive to json.loads intact."""
+    payload = {
+        "results": [
+            {"title": f"t{i}", "url": "https://e.com", "content": "x" * 400}
+            for i in range(30)
+        ]
+    }
+    body = json.dumps(payload)
+    assert len(body) > 8000
+    monkeypatch.setattr(
+        web, "async_get_clientsession", lambda h: _FakeSession(200, body)
+    )
+    status, text = await web.http_request(
+        hass, "https://search.example.com/search?q=one&format=json"
+    )
+    assert status == 200
+    assert len(text) == len(body)
+    json.loads(text)  # the bug: truncating at 8000 made this fail
+
+
+async def test_web_fetch_truncates_after_extraction(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """The output cap applies to extracted content, never to the raw JSON."""
+    from custom_components.ha_assist_openai.const import WEB_TOOL_MAX_CHARS
+
+    async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
+        return 200, json.dumps({"data": {"markdown": "m" * 20000}})
+
+    monkeypatch.setattr(web, "http_request", fake_request)
+    options = {
+        CONF_ENABLE_WEB_FETCH: True,
+        CONF_WEB_FETCH_URL: "https://converter.example.com/v2/scrape",
+        CONF_WEB_FETCH_BODY: '{"url": "{url}"}',
+    }
+    result = await WebFetchTool(options).async_call(
+        hass,
+        _tool_input("web_fetch", {"url": "https://site.example/page"}),
+        _llm_context(),
+    )
+    assert result.data["content"] == "m" * WEB_TOOL_MAX_CHARS
 
 
 # ---------------------------------------------------------------------------

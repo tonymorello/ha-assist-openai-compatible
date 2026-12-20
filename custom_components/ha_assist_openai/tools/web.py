@@ -49,6 +49,7 @@ from ..const import (
     TOOL_NAME_WEB_FETCH,
     TOOL_NAME_WEB_SEARCH,
     WEB_REQUEST_TIMEOUT_SECONDS,
+    WEB_RESPONSE_MAX_BYTES,
     WEB_SEARCH_MAX_RESULTS,
     WEB_SEARCH_SNIPPET_CHARS,
     WEB_TOOL_MAX_CHARS,
@@ -110,7 +111,11 @@ async def http_request(
     headers: dict[str, str] | None = None,
     json_body: dict[str, Any] | None = None,
 ) -> tuple[int, str]:
-    """Perform a web-tool request, returning status and truncated body text.
+    """Perform a web-tool request, returning status and raw body text.
+
+    The body is capped only at a transport safety limit, never at the tool
+    output cap: search and fetch must parse the document first and truncate
+    afterwards, or a long JSON response would break json.loads on the cut.
 
     Transport failures collapse into a (0, message) pair: the tools report
     reachability problems to the model as readable text rather than
@@ -127,7 +132,7 @@ async def http_request(
                 json=json_body,
             ) as resp:
                 text = await resp.text()
-                return resp.status, text[:WEB_TOOL_MAX_CHARS]
+                return resp.status, text[:WEB_RESPONSE_MAX_BYTES]
     except TimeoutError:
         return 0, f"Request timed out after {WEB_REQUEST_TIMEOUT_SECONDS} seconds."
     except Exception as err:  # noqa: BLE001 - reported to the model as text
@@ -291,7 +296,8 @@ class CallApiTool(_ProfileTool):
         )
         if status == 0:
             return llm.ToolResult(data={"content": text})
-        content = f"HTTP {status}\n{text}" if text else f"HTTP {status} (empty body)"
+        body = text[:WEB_TOOL_MAX_CHARS]
+        content = f"HTTP {status}\n{body}" if body else f"HTTP {status} (empty body)"
         return llm.ToolResult(data={"content": content})
 
 
@@ -414,7 +420,9 @@ class WebFetchTool(_ProfileTool):
             return llm.ToolResult(
                 data={"content": f"Could not read that page (HTTP {status})."}
             )
-        return llm.ToolResult(data={"content": extract_readable_text(text)})
+        return llm.ToolResult(
+            data={"content": extract_readable_text(text)[:WEB_TOOL_MAX_CHARS]}
+        )
 
 
 def build_web_tools(options: Mapping[str, Any]) -> list[_ProfileTool]:
