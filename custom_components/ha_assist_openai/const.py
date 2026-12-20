@@ -193,3 +193,28 @@ RECOMMENDED_MAX_TOKENS = 3000
 RECOMMENDED_TEMPERATURE = 1.0
 RECOMMENDED_TOP_P = 1.0
 RECOMMENDED_TTS_SPEED = 1.0
+
+# UI-only section keys for the config flow (data_entry_flow.section boxes).
+# They group long settings screens into collapsible panels; nothing under
+# these keys is ever stored — the flow flattens them back to the flat
+# option keys above before saving.
+SECTION_PERSONA = "persona"
+SECTION_HEADERS = "headers"
+SECTION_GENERATION = "generation"
+SECTION_CONTEXT_INJECTION = "context_injection"
+SECTION_VOICE = "voice"
+SECTION_IDENTITY_HISTORY = "identity_history"
+SECTION_WEB_SEARCH = "web_search"
+SECTION_WEB_FETCH = "web_fetch"
+SECTION_NAMES = frozenset(
+    {
+        SECTION_PERSONA,
+        SECTION_HEADERS,
+        SECTION_GENERATION,
+        SECTION_CONTEXT_INJECTION,
+        SECTION_VOICE,
+        SECTION_IDENTITY_HISTORY,
+        SECTION_WEB_SEARCH,
+        SECTION_WEB_FETCH,
+    }
+)

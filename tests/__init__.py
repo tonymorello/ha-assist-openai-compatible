@@ -1,5 +1,7 @@
 """Test helpers for the Assist OpenAI integration."""
 
+from typing import Any
+
 from openai.types.responses import (
     ResponseCodeInterpreterCallCodeDeltaEvent,
     ResponseCodeInterpreterCallCodeDoneEvent,
@@ -39,6 +41,53 @@ from openai.types.responses.response_reasoning_item import Summary
 # Put in a mock_create_stream event list to end the stream the way LiteLLM's
 # Responses bridge ends a cut-off reply: response.completed, status "incomplete".
 LITELLM_COMPLETED_INCOMPLETE = object()
+
+
+def field_marker(schema: dict, name: str) -> Any | None:
+    """Find the schema marker for a field, top level or inside a section.
+
+    The settings screens group fields into data_entry_flow.section boxes, so a
+    field name lives nested now; tests look fields up through the grouping
+    rather than assuming a flat schema.
+    """
+    from homeassistant.data_entry_flow import section as flow_section
+
+    for key, value in schema.items():
+        marker = getattr(key, "schema", None)
+        if str(marker if marker is not None else key) == name:
+            return key
+        if isinstance(value, flow_section):
+            found = field_marker(value.schema.schema, name)
+            if found is not None:
+                return found
+    return None
+
+
+def serialized_field(fields: list[dict], name: str) -> dict | None:
+    """Find a serialized form field by name, looking inside expandable boxes."""
+    for field in fields:
+        if field.get("name") == name:
+            return field
+        if field.get("type") == "expandable":
+            found = serialized_field(field.get("schema", []), name)
+            if found is not None:
+                return found
+    return None
+
+
+def field_selector(schema: dict, name: str) -> Any | None:
+    """Find the selector/value for a field, top level or inside a section."""
+    from homeassistant.data_entry_flow import section as flow_section
+
+    for key, value in schema.items():
+        marker = getattr(key, "schema", None)
+        if str(marker if marker is not None else key) == name:
+            return value
+        if isinstance(value, flow_section):
+            found = field_selector(value.schema.schema, name)
+            if found is not None:
+                return found
+    return None
 
 
 def create_message_item(

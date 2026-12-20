@@ -8,6 +8,7 @@ from openai.types.responses import Response, ResponseOutputMessage, ResponseOutp
 import pytest
 
 from .conftest import TEST_BASE_URL
+from . import field_marker
 
 from homeassistant import config_entries
 from custom_components.ha_assist_openai.config_flow import (
@@ -841,12 +842,23 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     assert subentry_flow["type"] is FlowResultType.FORM
     assert subentry_flow["step_id"] == "init"
 
-    # Only valid LLM APIs should be suggested and shown as options
+    # Only valid LLM APIs should be suggested and shown as options. The field
+    # lives inside the persona section now — look through the grouping.
     schema = subentry_flow["data_schema"].schema
-    key = next(k for k in schema if k == CONF_LLM_HASS_API)
+    key = field_marker(schema, CONF_LLM_HASS_API)
+    assert key is not None
     assert key.description
     assert key.description.get("suggested_value") == suggested_llm_apis
-    field_schema = schema[key]
+    field_schema = schema[key] if key in schema else None
+    if field_schema is None:
+        # The marker lives nested inside a section; find its value there.
+        from homeassistant.data_entry_flow import section as flow_section
+
+        for value in schema.values():
+            if isinstance(value, flow_section) and key in value.schema.schema:
+                field_schema = value.schema.schema[key]
+                break
+    assert field_schema is not None
     assert field_schema.config
     assert [
         opt["value"] for opt in field_schema.config.get("options")
