@@ -86,6 +86,55 @@ CONF_PASS_USER_ID = "pass_user_id"
 # frugal with tools; this is the ceiling that does not depend on it listening.
 CONF_MAX_TOOL_CALLS = "max_tool_calls"
 DEFAULT_MAX_TOOL_CALLS = 10
+# Built-in web tools (per-profile, off by default). web_search and web_fetch
+# ride on call_api's HTTP plumbing; each points at a backend chosen by the
+# user — any search service answering the configured template with a JSON
+# results list, and any fetch service answering the configured template with
+# readable text or markdown. Nothing here names a specific provider.
+TOOL_NAME_CALL_API = "call_api"
+TOOL_NAME_WEB_SEARCH = "web_search"
+TOOL_NAME_WEB_FETCH = "web_fetch"
+WEB_TOOL_NAMES = frozenset(
+    (TOOL_NAME_CALL_API, TOOL_NAME_WEB_SEARCH, TOOL_NAME_WEB_FETCH)
+)
+CONF_ENABLE_WEB_SEARCH = "enable_web_search"
+CONF_ENABLE_WEB_FETCH = "enable_web_fetch"
+CONF_ENABLE_CALL_API = "enable_call_api"
+# Request templates. {query} / {url} are percent-encoded placeholders; a
+# fetch body template, when set, turns the fetch into a POST JSON request
+# with {url} substituted as a string value.
+CONF_WEB_SEARCH_URL = "web_search_url"
+CONF_WEB_FETCH_URL = "web_fetch_url"
+# Optional JSON body template per web tool; the {query} / {url} placeholder
+# is filled as a JSON string value, and its presence turns the request into
+# a POST (converter-style APIs, e.g. Firecrawl).
+CONF_WEB_SEARCH_BODY = "web_search_body"
+CONF_WEB_FETCH_BODY = "web_fetch_body"
+# Headers per web tool: different users front different services and each
+# service carries its own credential. Stored as YAML mapping text; same
+# semantics as custom_headers. The model provider's custom headers
+# deliberately do not leak to third-party web backends. call_api has no
+# profile-level headers on purpose — its URL is model-chosen, so auth rides
+# only in the per-call headers parameter.
+CONF_WEB_SEARCH_HEADERS = "web_search_headers"
+CONF_WEB_FETCH_HEADERS = "web_fetch_headers"
+# Allow web tools to reach private/loopback addresses. Off by default:
+# without it the agent cannot turn the internet tool into an SSRF probe
+# against the LAN. The user decides which hosts are reachable.
+CONF_ALLOW_INTERNAL_URLS = "allow_internal_urls"
+WEB_REQUEST_TIMEOUT_SECONDS = 15
+# Tool output cap: pages and result lists enter the model context truncated,
+# matching what the scripted tools this feature replaces did.
+WEB_TOOL_MAX_CHARS = 8000
+# Transport safety cap on the raw response body. Tools must parse before
+# capping their model-facing output, so http_request never truncates at
+# WEB_TOOL_MAX_CHARS — a JSON document cut at 8000 chars fails json.loads
+# and the tool wrongly reports "not JSON" (found live against SearXNG's
+# ~22 KB search responses).
+WEB_RESPONSE_MAX_BYTES = 262_144
+# Search results handed to the model, newest format: "title | url | snippet".
+WEB_SEARCH_MAX_RESULTS = 6
+WEB_SEARCH_SNIPPET_CHARS = 200
 CONF_TTS_SPEED = "tts_speed"
 CONF_TTS_VOICES = "tts_voices"
 CONF_TTS_STREAM_AUDIO = "tts_stream_audio"

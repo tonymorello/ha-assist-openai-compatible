@@ -41,25 +41,26 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import VolDictType
 
 from .const import (
+    CONF_ALLOW_INTERNAL_URLS,
     CONF_ALWAYS_FOLLOW_UP,
     CONF_API_DIALECT,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
-    DIALECT_CHAT,
-    DIALECT_RESPONSES,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTENT_INJECTION_ROLES,
     CONF_CONTEXT_INJECTION_TEMPLATE,
     CONF_CUSTOM_HEADERS,
+    CONF_ENABLE_CALL_API,
     CONF_ENABLE_FOLLOW_UP,
     CONF_ENABLE_SILENT_RESPONSES,
+    CONF_ENABLE_WEB_FETCH,
+    CONF_ENABLE_WEB_SEARCH,
     CONF_IMAGE_MODEL,
+    CONF_INCLUDE_PRIOR_THINKING,
     CONF_LOCAL_INTENTS_FIRST,
+    CONF_MAX_HISTORY_ROUNDS,
     CONF_MAX_TOKENS,
     CONF_MAX_TOOL_CALLS,
-    DEFAULT_MAX_TOOL_CALLS,
-    CONF_MAX_HISTORY_ROUNDS,
-    CONF_INCLUDE_PRIOR_THINKING,
     CONF_PASS_SESSION_ID,
     CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
@@ -74,10 +75,17 @@ from .const import (
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
     CONF_TTS_WORD_SUBSTITUTIONS,
+    CONF_WEB_FETCH_BODY,
+    CONF_WEB_FETCH_HEADERS,
+    CONF_WEB_FETCH_URL,
+    CONF_WEB_SEARCH_BODY,
+    CONF_WEB_SEARCH_HEADERS,
+    CONF_WEB_SEARCH_URL,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONTEXT_INJECTION_TEMPLATE,
     DEFAULT_CONVERSATION_NAME,
     DEFAULT_EVALUATE_NAME,
+    DEFAULT_MAX_TOOL_CALLS,
     DEFAULT_REASONING_EFFORT,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
@@ -85,6 +93,8 @@ from .const import (
     DEFAULT_TTS_NORMALIZE_TEXT,
     DEFAULT_TTS_STREAM_AUDIO,
     DEFAULT_TTS_STREAM_SENTENCES,
+    DIALECT_CHAT,
+    DIALECT_RESPONSES,
     DOMAIN,
     PLACEHOLDER_API_KEY,
     REASONING_EFFORT_OPTIONS,
@@ -179,6 +189,22 @@ def validate_yaml_field(raw: Any) -> str | None:
         parse_mapping(raw)
     except YAMLError:
         return "invalid_yaml"
+    return None
+
+
+def validate_json_field(raw: str) -> str | None:
+    """Form-error key when the fetch-body field is not a JSON object, else None.
+
+    The template's {url} placeholder rides as a quoted string value, so the
+    typed text must parse as JSON exactly as written — a bare {url} outside
+    quotes fails here rather than at request time.
+    """
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return "invalid_json"
+    if not isinstance(parsed, dict):
+        return "not_object"
     return None
 
 
@@ -707,14 +733,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_PASS_USER_ID,
                         default=options.get(CONF_PASS_USER_ID, False),
                     ): BooleanSelector(),
-                    # Hard ceiling on tool-loop iterations per request. The
-                    # prompt asks for frugality; this enforces it regardless
-                    # of whether the model listens. Only deviations from the
-                    # default are stored.
-                    vol.Optional(
-                        CONF_MAX_TOOL_CALLS,
-                        default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
-                    ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
                     # Voice follow-up controls. The two tool toggles default to
                     # on (matching current deployments); only a deliberate
                     # opt-out is stored. always-follow-up forces the mic open
@@ -779,13 +797,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 drop(CONF_REQUEST_PARAMETERS)
             if not user_input.get(CONF_PASS_SESSION_ID):
                 drop(CONF_PASS_SESSION_ID)
-            # NumberSelector hands floats; the cap is an int and range()
-            # rejects floats. Store the deviation as a number, then drop it
-            # if it equals the default.
-            if CONF_MAX_TOOL_CALLS in user_input:
-                user_input[CONF_MAX_TOOL_CALLS] = int(user_input[CONF_MAX_TOOL_CALLS])
-            if user_input.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS) == DEFAULT_MAX_TOOL_CALLS:
-                drop(CONF_MAX_TOOL_CALLS)
             if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
                 drop(CONF_ALWAYS_FOLLOW_UP)
             # Default-on toggle: store only a deliberate opt-out.
@@ -805,6 +816,8 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             options.update(user_input)
 
             if not errors:
+                if self._subentry_type == "conversation":
+                    return await self.async_step_tools()
                 return await self.async_step_model()
 
         # Prefill with the stored YAML text (legacy pair lists render as YAML).
@@ -819,6 +832,176 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 vol.Schema(step_schema), suggested
             ),
             errors=errors,
+        )
+
+    async def async_step_tools(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Manage agent tools: the tool-loop budget and the built-in web tools.
+
+        Reached only by conversation profiles. The web tools are off by
+        default and each enabled one requires its endpoint, so a profile
+        records a backend only when it actually uses one. The backends are
+        user-chosen: any search service answering the URL template with a
+        JSON results list, any fetch service answering with readable text.
+        """
+        options = self.options
+        errors: dict[str, str] = {}
+
+        step_schema: VolDictType = {
+            # Hard ceiling on tool-loop iterations per request. The
+            # prompt asks for frugality; this enforces it regardless
+            # of whether the model listens. Only deviations from the
+            # default are stored.
+            vol.Optional(
+                CONF_MAX_TOOL_CALLS,
+                default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
+            ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
+            vol.Optional(
+                CONF_ENABLE_CALL_API,
+                default=options.get(CONF_ENABLE_CALL_API, False),
+            ): BooleanSelector(),
+            vol.Optional(
+                CONF_ENABLE_WEB_SEARCH,
+                default=options.get(CONF_ENABLE_WEB_SEARCH, False),
+            ): BooleanSelector(),
+            vol.Optional(
+                CONF_ENABLE_WEB_FETCH,
+                default=options.get(CONF_ENABLE_WEB_FETCH, False),
+            ): BooleanSelector(),
+            # Private and loopback targets are refused unless the user
+            # opens this: a general HTTP tool without the guard lets the
+            # agent probe every service on the LAN.
+            vol.Optional(
+                CONF_ALLOW_INTERNAL_URLS,
+                default=options.get(CONF_ALLOW_INTERNAL_URLS, False),
+            ): BooleanSelector(),
+            # Request templates: {query} / {url} are percent-encoded at
+            # call time. Rendered even while the matching tool is off so
+            # an existing endpoint stays visible and enabling the tool on
+            # this same submit does not lose it.
+            # Field order groups by tool: search endpoint, search headers,
+            # search body, then fetch endpoint, fetch headers, fetch body —
+            # read top to bottom and each tool is complete before the next
+            # one starts. A body template (with {query} / {url} as a string
+            # value) turns the request into a POST to a converter-style
+            # API; without it the request is a GET on the URL template.
+            # Headers per tool: different backends carry different
+            # credentials. The model endpoint's custom headers deliberately
+            # stay with the model provider.
+            vol.Optional(
+                CONF_WEB_SEARCH_URL,
+                description={"suggested_value": options.get(CONF_WEB_SEARCH_URL, "")},
+            ): TextSelector(),
+            vol.Optional(
+                CONF_WEB_SEARCH_HEADERS,
+                default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
+            ): TemplateSelector(),
+            vol.Optional(
+                CONF_WEB_SEARCH_BODY,
+                description={"suggested_value": options.get(CONF_WEB_SEARCH_BODY, "")},
+            ): TemplateSelector(),
+            vol.Optional(
+                CONF_WEB_FETCH_URL,
+                description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
+            ): TextSelector(),
+            vol.Optional(
+                CONF_WEB_FETCH_HEADERS,
+                default=yaml_prefill(options.get(CONF_WEB_FETCH_HEADERS, "")),
+            ): TemplateSelector(),
+            vol.Optional(
+                CONF_WEB_FETCH_BODY,
+                description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
+            ): TemplateSelector(),
+        }
+
+        if user_input is not None:
+            def drop(key: str) -> None:
+                user_input.pop(key, None)
+                options.pop(key, None)
+
+            # NumberSelector hands floats; the cap is an int and range()
+            # rejects floats. Store the deviation as a number, then drop it
+            # if it equals the default.
+            if CONF_MAX_TOOL_CALLS in user_input:
+                user_input[CONF_MAX_TOOL_CALLS] = int(user_input[CONF_MAX_TOOL_CALLS])
+            if user_input.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS) == DEFAULT_MAX_TOOL_CALLS:
+                drop(CONF_MAX_TOOL_CALLS)
+
+            # Off means nothing stored, and an enabled tool must name its
+            # endpoint — the read path has no provider to fall back on.
+            if not user_input.get(CONF_ENABLE_CALL_API):
+                drop(CONF_ENABLE_CALL_API)
+            if user_input.get(CONF_ENABLE_WEB_SEARCH):
+                url = (user_input.get(CONF_WEB_SEARCH_URL) or "").strip()
+                if not url:
+                    errors[CONF_WEB_SEARCH_URL] = "missing_endpoint"
+                user_input[CONF_WEB_SEARCH_URL] = url
+                body = (user_input.get(CONF_WEB_SEARCH_BODY) or "").strip()
+                if body:
+                    if error := validate_json_field(body):
+                        errors[CONF_WEB_SEARCH_BODY] = error
+                    user_input[CONF_WEB_SEARCH_BODY] = body
+                else:
+                    drop(CONF_WEB_SEARCH_BODY)
+            else:
+                drop(CONF_ENABLE_WEB_SEARCH)
+                drop(CONF_WEB_SEARCH_URL)
+                drop(CONF_WEB_SEARCH_BODY)
+                drop(CONF_WEB_SEARCH_HEADERS)
+            if user_input.get(CONF_ENABLE_WEB_FETCH):
+                url = (user_input.get(CONF_WEB_FETCH_URL) or "").strip()
+                if not url:
+                    errors[CONF_WEB_FETCH_URL] = "missing_endpoint"
+                user_input[CONF_WEB_FETCH_URL] = url
+                body = (user_input.get(CONF_WEB_FETCH_BODY) or "").strip()
+                if body:
+                    if error := validate_json_field(body):
+                        errors[CONF_WEB_FETCH_BODY] = error
+                    user_input[CONF_WEB_FETCH_BODY] = body
+                else:
+                    drop(CONF_WEB_FETCH_BODY)
+            else:
+                drop(CONF_ENABLE_WEB_FETCH)
+                drop(CONF_WEB_FETCH_URL)
+                drop(CONF_WEB_FETCH_BODY)
+                drop(CONF_WEB_FETCH_HEADERS)
+            if not user_input.get(CONF_ALLOW_INTERNAL_URLS):
+                drop(CONF_ALLOW_INTERNAL_URLS)
+            # Per-tool headers: with the matching tool off there is nothing
+            # for them to ride on, and an empty mapping is never stored.
+            for headers_key in (CONF_WEB_SEARCH_HEADERS, CONF_WEB_FETCH_HEADERS):
+                if headers_key in user_input:
+                    if error := validate_yaml_field(user_input[headers_key]):
+                        errors[headers_key] = error
+                    user_input[headers_key] = yaml_field_text(
+                        user_input[headers_key]
+                    )
+                if not parse_mapping(user_input.get(headers_key)):
+                    drop(headers_key)
+
+            options.update(user_input)
+
+            if not errors:
+                return await self.async_step_model()
+
+        suggested = dict(options)
+        for headers_key in (CONF_WEB_SEARCH_HEADERS, CONF_WEB_FETCH_HEADERS):
+            if suggested.get(headers_key):
+                suggested[headers_key] = yaml_prefill(suggested[headers_key])
+        return self.async_show_form(
+            step_id="tools",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), suggested
+            ),
+            errors=errors,
+            # The frontend localizes descriptions through IntlMessageFormat,
+            # which throws on any brace token it cannot resolve. Supply the
+            # template placeholders as themselves so they render literally.
+            description_placeholders={
+                "query": "{query}",
+                "url": "{url}",
+            },
         )
 
     async def async_step_model(

@@ -122,7 +122,6 @@
             "context_injection_template": "Context injection template",
             "local_intents_first": "Local intents first",
             "max_tokens": "Maximum tokens to return in response",
-            "max_tool_calls": "Tool call limit per request",
             "pass_session_id": "Pass session id",
             "pass_user_id": "Pass user id",
             "request_parameters": "Custom request parameters",
@@ -139,11 +138,38 @@
             "local_intents_first": "Answer plain commands with Home Assistant's built-in intent engine before calling the model: recognized sentence triggers and intent templates run locally, and only text it cannot match reaches the LLM. Turn off to send every request to the model.",
             "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
             "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
-            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
             "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals).",
             "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
           },
           "title": "Additional settings"
+        },
+        "tools": {
+          "data": {
+            "max_tool_calls": "Tool call limit per request",
+            "enable_call_api": "Call API",
+            "enable_web_search": "Web search",
+            "enable_web_fetch": "Web fetch",
+            "allow_internal_urls": "Allow internal URLs",
+            "web_search_url": "Search endpoint",
+            "web_search_headers": "Search request headers",
+            "web_search_body": "Search request body",
+            "web_fetch_url": "Fetch endpoint",
+            "web_fetch_headers": "Fetch request headers",
+            "web_fetch_body": "Fetch request body"
+          },
+          "data_description": {
+            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
+            "enable_call_api": "Expose the call_api tool: a general HTTP GET or POST returning the response text. It answers any documented API endpoint; the web tools below use the same plumbing.",
+            "enable_web_search": "Expose the web_search tool: queries the search endpoint below and returns a short list of title, URL and snippet.",
+            "enable_web_fetch": "Expose the web_fetch tool: reads one page through the fetch endpoint below as readable text, up to about 8000 characters.",
+            "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network.",
+            "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON carrying a results array of title/url/content entries, or a data.web array of title/url/description entries.",
+            "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
+            "web_search_body": "Optional JSON object to send as the POST request body; the {query} placeholder is replaced with the query text. Leave empty for plain GET requests.",
+            "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body below for backends that want a POST.",
+            "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer my-key). The model provider's custom headers are deliberately not forwarded to web services.",
+            "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests."
+          }
         },
         "init": {
           "data": {
@@ -175,6 +201,12 @@
           },
           "title": "Model-specific options"
         }
+      },
+      "error": {
+        "missing_endpoint": "Enable a web tool only together with its endpoint URL.",
+        "invalid_json": "This is not valid JSON.",
+        "not_object": "The JSON must be an object.",
+        "invalid_yaml": "This is not a valid YAML mapping."
       }
     },
     "stt": {

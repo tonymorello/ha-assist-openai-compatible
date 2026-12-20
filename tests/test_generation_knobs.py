@@ -281,6 +281,11 @@ async def test_knobs_round_trip_through_config_flow(
         flow["flow_id"], {CONF_MAX_HISTORY_ROUNDS: 0}
     )
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "tools"
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {}
+    )
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "model"
 
     result = await hass.config_entries.subentries.async_configure(
@@ -303,6 +308,9 @@ async def test_knobs_round_trip_through_config_flow(
     )
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {"prompt": "keep it short", "recommended": False}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {}
     )
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {}

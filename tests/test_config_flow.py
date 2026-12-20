@@ -872,6 +872,11 @@ async def _reconfigure_cap(
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == "additional"
     flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {}
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "tools"
+    flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
         {} if cap is None else {CONF_MAX_TOOL_CALLS: cap},
     )
@@ -928,6 +933,11 @@ async def _reconfigure_dialect(
     )
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == "additional"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {}
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "tools"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {}
     )
