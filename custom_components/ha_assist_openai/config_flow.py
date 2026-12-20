@@ -41,33 +41,26 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import VolDictType
 
 from .const import (
+    CONF_ALLOW_INTERNAL_URLS,
     CONF_ALWAYS_FOLLOW_UP,
     CONF_API_DIALECT,
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
-    DIALECT_CHAT,
-    DIALECT_RESPONSES,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTENT_INJECTION_ROLES,
     CONF_CONTEXT_INJECTION_TEMPLATE,
     CONF_CUSTOM_HEADERS,
+    CONF_ENABLE_CALL_API,
     CONF_ENABLE_FOLLOW_UP,
     CONF_ENABLE_SILENT_RESPONSES,
+    CONF_ENABLE_WEB_FETCH,
+    CONF_ENABLE_WEB_SEARCH,
     CONF_IMAGE_MODEL,
+    CONF_INCLUDE_PRIOR_THINKING,
     CONF_LOCAL_INTENTS_FIRST,
+    CONF_MAX_HISTORY_ROUNDS,
     CONF_MAX_TOKENS,
     CONF_MAX_TOOL_CALLS,
-    DEFAULT_MAX_TOOL_CALLS,
-    CONF_ENABLE_WEB_SEARCH,
-    CONF_ENABLE_WEB_FETCH,
-    CONF_ENABLE_CALL_API,
-    CONF_WEB_SEARCH_URL,
-    CONF_WEB_FETCH_URL,
-    CONF_WEB_FETCH_BODY,
-    CONF_WEB_HEADERS,
-    CONF_ALLOW_INTERNAL_URLS,
-    CONF_MAX_HISTORY_ROUNDS,
-    CONF_INCLUDE_PRIOR_THINKING,
     CONF_PASS_SESSION_ID,
     CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
@@ -82,10 +75,17 @@ from .const import (
     CONF_TTS_STREAM_SENTENCES,
     CONF_TTS_VOICES,
     CONF_TTS_WORD_SUBSTITUTIONS,
+    CONF_WEB_FETCH_BODY,
+    CONF_WEB_FETCH_HEADERS,
+    CONF_WEB_FETCH_URL,
+    CONF_WEB_SEARCH_BODY,
+    CONF_WEB_SEARCH_HEADERS,
+    CONF_WEB_SEARCH_URL,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONTEXT_INJECTION_TEMPLATE,
     DEFAULT_CONVERSATION_NAME,
     DEFAULT_EVALUATE_NAME,
+    DEFAULT_MAX_TOOL_CALLS,
     DEFAULT_REASONING_EFFORT,
     DEFAULT_STT_NAME,
     DEFAULT_STT_PROMPT,
@@ -93,6 +93,8 @@ from .const import (
     DEFAULT_TTS_NORMALIZE_TEXT,
     DEFAULT_TTS_STREAM_AUDIO,
     DEFAULT_TTS_STREAM_SENTENCES,
+    DIALECT_CHAT,
+    DIALECT_RESPONSES,
     DOMAIN,
     PLACEHOLDER_API_KEY,
     REASONING_EFFORT_OPTIONS,
@@ -886,18 +888,27 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 CONF_WEB_FETCH_URL,
                 description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
             ): TextSelector(),
-            # A JSON body template (with {url} as a string value) turns
-            # the fetch into a POST converter-style request; without it
-            # the fetch is a GET on the URL template.
+            # A JSON body template (with {query} / {url} as a string value)
+            # turns either tool into a POST to a converter-style API;
+            # without it each request is a GET on the URL template.
+            vol.Optional(
+                CONF_WEB_SEARCH_BODY,
+                description={"suggested_value": options.get(CONF_WEB_SEARCH_BODY, "")},
+            ): TemplateSelector(),
             vol.Optional(
                 CONF_WEB_FETCH_BODY,
                 description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
             ): TemplateSelector(),
-            # Headers for web-tool requests only — the model endpoint's
-            # custom headers deliberately stay with the model provider.
+            # Headers per web tool — different backends carry different
+            # credentials. The model endpoint's custom headers deliberately
+            # stay with the model provider.
             vol.Optional(
-                CONF_WEB_HEADERS,
-                default=yaml_prefill(options.get(CONF_WEB_HEADERS, "")),
+                CONF_WEB_SEARCH_HEADERS,
+                default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
+            ): TemplateSelector(),
+            vol.Optional(
+                CONF_WEB_FETCH_HEADERS,
+                default=yaml_prefill(options.get(CONF_WEB_FETCH_HEADERS, "")),
             ): TemplateSelector(),
         }
 
@@ -923,9 +934,18 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 if not url:
                     errors[CONF_WEB_SEARCH_URL] = "missing_endpoint"
                 user_input[CONF_WEB_SEARCH_URL] = url
+                body = (user_input.get(CONF_WEB_SEARCH_BODY) or "").strip()
+                if body:
+                    if error := validate_json_field(body):
+                        errors[CONF_WEB_SEARCH_BODY] = error
+                    user_input[CONF_WEB_SEARCH_BODY] = body
+                else:
+                    drop(CONF_WEB_SEARCH_BODY)
             else:
                 drop(CONF_ENABLE_WEB_SEARCH)
                 drop(CONF_WEB_SEARCH_URL)
+                drop(CONF_WEB_SEARCH_BODY)
+                drop(CONF_WEB_SEARCH_HEADERS)
             if user_input.get(CONF_ENABLE_WEB_FETCH):
                 url = (user_input.get(CONF_WEB_FETCH_URL) or "").strip()
                 if not url:
@@ -942,28 +962,20 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 drop(CONF_ENABLE_WEB_FETCH)
                 drop(CONF_WEB_FETCH_URL)
                 drop(CONF_WEB_FETCH_BODY)
+                drop(CONF_WEB_FETCH_HEADERS)
             if not user_input.get(CONF_ALLOW_INTERNAL_URLS):
                 drop(CONF_ALLOW_INTERNAL_URLS)
-            # Headers belong to the web tools; with none of them enabled
-            # there is nothing for the headers to ride on.
-            if not any(
-                user_input.get(key)
-                for key in (
-                    CONF_ENABLE_CALL_API,
-                    CONF_ENABLE_WEB_SEARCH,
-                    CONF_ENABLE_WEB_FETCH,
-                )
-            ):
-                drop(CONF_WEB_HEADERS)
-
-            if CONF_WEB_HEADERS in user_input:
-                if error := validate_yaml_field(user_input[CONF_WEB_HEADERS]):
-                    errors[CONF_WEB_HEADERS] = error
-                user_input[CONF_WEB_HEADERS] = yaml_field_text(
-                    user_input[CONF_WEB_HEADERS]
-                )
-            if not parse_mapping(user_input.get(CONF_WEB_HEADERS)):
-                drop(CONF_WEB_HEADERS)
+            # Per-tool headers: with the matching tool off there is nothing
+            # for them to ride on, and an empty mapping is never stored.
+            for headers_key in (CONF_WEB_SEARCH_HEADERS, CONF_WEB_FETCH_HEADERS):
+                if headers_key in user_input:
+                    if error := validate_yaml_field(user_input[headers_key]):
+                        errors[headers_key] = error
+                    user_input[headers_key] = yaml_field_text(
+                        user_input[headers_key]
+                    )
+                if not parse_mapping(user_input.get(headers_key)):
+                    drop(headers_key)
 
             options.update(user_input)
 
@@ -971,8 +983,9 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 return await self.async_step_model()
 
         suggested = dict(options)
-        if suggested.get(CONF_WEB_HEADERS):
-            suggested[CONF_WEB_HEADERS] = yaml_prefill(suggested[CONF_WEB_HEADERS])
+        for headers_key in (CONF_WEB_SEARCH_HEADERS, CONF_WEB_FETCH_HEADERS):
+            if suggested.get(headers_key):
+                suggested[headers_key] = yaml_prefill(suggested[headers_key])
         return self.async_show_form(
             step_id="tools",
             data_schema=self.add_suggested_values_to_schema(

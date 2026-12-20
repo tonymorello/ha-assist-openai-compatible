@@ -18,8 +18,10 @@ from custom_components.ha_assist_openai.const import (
     CONF_ENABLE_WEB_FETCH,
     CONF_ENABLE_WEB_SEARCH,
     CONF_WEB_FETCH_BODY,
+    CONF_WEB_FETCH_HEADERS,
     CONF_WEB_FETCH_URL,
-    CONF_WEB_HEADERS,
+    CONF_WEB_SEARCH_BODY,
+    CONF_WEB_SEARCH_HEADERS,
     CONF_WEB_SEARCH_URL,
 )
 from custom_components.ha_assist_openai.tools import web
@@ -119,10 +121,11 @@ async def test_call_api_with_toggle_reaches_server(
     assert result.data["content"].startswith("HTTP 200")
 
 
-async def test_call_api_per_call_headers_merge_and_override(
+async def test_call_api_per_call_headers_only(
     hass: HomeAssistant, monkeypatch
 ) -> None:
-    """Per-call headers ride on top of the profile's and win on conflict."""
+    """Per-call headers ride; call_api has no profile-level header field —
+    its URL is model-chosen and a stored credential must not leak."""
     calls: dict[str, Any] = {}
 
     async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
@@ -130,26 +133,18 @@ async def test_call_api_per_call_headers_merge_and_override(
         return 200, "{}"
 
     monkeypatch.setattr(web, "http_request", fake_request)
-    options = {
-        CONF_ALLOW_INTERNAL_URLS: True,
-        CONF_WEB_HEADERS: "X-Profile: kept\nX-Both: profile",
-    }
-    result = await CallApiTool(options).async_call(
+    result = await CallApiTool({CONF_ALLOW_INTERNAL_URLS: True}).async_call(
         hass,
         _tool_input(
             "call_api",
             {
                 "url": "http://10.0.0.5/api",
-                "headers": '{"Authorization": "Bearer secret", "X-Both": "call"}',
+                "headers": '{"Authorization": "Bearer secret"}',
             },
         ),
         _llm_context(),
     )
-    assert calls["headers"] == {
-        "X-Profile": "kept",
-        "X-Both": "call",
-        "Authorization": "Bearer secret",
-    }
+    assert calls["headers"] == {"Authorization": "Bearer secret"}
     assert str(result.data["content"]).startswith("HTTP 200")
 
 
@@ -294,6 +289,68 @@ async def test_web_search_formats_results(hass: HomeAssistant, monkeypatch) -> N
     assert lines[1].startswith("- Result 0 | https://example.com/0 | ")
     snippet = lines[1].split(" | ", 2)[2]
     assert len(snippet) == 200
+
+
+async def test_web_search_post_body_and_firecrawl_shape(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """A body template turns search into POST; data.web answers are parsed."""
+    seen: dict[str, Any] = {}
+    payload = {
+        "success": True,
+        "data": {
+            "web": [
+                {"url": "https://a.example", "title": "First", "description": "d1"},
+                {"url": "https://b.example", "title": "Second", "description": "d2"},
+            ]
+        },
+    }
+
+    async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
+        seen["url"] = url
+        seen["method"] = method
+        seen["headers"] = headers
+        seen["json_body"] = json_body
+        return 200, json.dumps(payload)
+
+    monkeypatch.setattr(web, "http_request", fake_request)
+    options = {
+        CONF_ENABLE_WEB_SEARCH: True,
+        CONF_WEB_SEARCH_URL: "https://converter.example.com/v2/search",
+        CONF_WEB_SEARCH_BODY: '{"query": "{query}", "limit": 5}',
+        CONF_WEB_SEARCH_HEADERS: "Authorization: Bearer key",
+    }
+    result = await WebSearchTool(options).async_call(
+        hass,
+        _tool_input("web_search", {"query": 'he said "hi"'}),
+        _llm_context(),
+    )
+    assert seen["method"] == "POST"
+    # The query rides escaped once as a JSON string value, quotes intact.
+    assert seen["json_body"] == {"query": 'he said "hi"', "limit": 5}
+    assert seen["headers"] == {"Authorization": "Bearer key"}
+    assert seen["url"] == "https://converter.example.com/v2/search"
+    lines = str(result.data["content"]).splitlines()
+    assert lines[1] == "- First | https://a.example | d1"
+    assert lines[2] == "- Second | https://b.example | d2"
+
+
+async def test_web_search_bad_configured_body(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    async def unused(hass_, url, **kwargs):  # pragma: no cover - must not run
+        raise AssertionError("request must not be attempted")
+
+    monkeypatch.setattr(web, "http_request", unused)
+    options = {
+        CONF_ENABLE_WEB_SEARCH: True,
+        CONF_WEB_SEARCH_URL: "https://x.example/search",
+        CONF_WEB_SEARCH_BODY: "{query}",
+    }
+    result = await WebSearchTool(options).async_call(
+        hass, _tool_input("web_search", {"query": "q"}), _llm_context()
+    )
+    assert result.data["content"] == "The configured search body is not valid JSON."
 
 
 async def test_web_search_no_results_and_errors(hass: HomeAssistant, monkeypatch) -> None:
@@ -556,7 +613,7 @@ async def test_tools_step_off_removes_everything(
             CONF_ENABLE_WEB_FETCH: True,
             CONF_WEB_FETCH_URL: "https://c.example/x",
             CONF_WEB_FETCH_BODY: '{"url": "{url}"}',
-            CONF_WEB_HEADERS: "Authorization: Bearer ***",
+            CONF_WEB_FETCH_HEADERS: "Authorization: Bearer ***",
             CONF_ALLOW_INTERNAL_URLS: True,
         },
     )
@@ -580,7 +637,7 @@ async def test_tools_step_off_removes_everything(
         CONF_ENABLE_WEB_FETCH,
         CONF_WEB_FETCH_URL,
         CONF_WEB_FETCH_BODY,
-        CONF_WEB_HEADERS,
+        CONF_WEB_FETCH_HEADERS,
         CONF_ALLOW_INTERNAL_URLS,
     ):
         assert key not in stored.data

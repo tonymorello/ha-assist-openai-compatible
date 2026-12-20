@@ -40,8 +40,10 @@ from ..const import (
     CONF_ENABLE_WEB_FETCH,
     CONF_ENABLE_WEB_SEARCH,
     CONF_WEB_FETCH_BODY,
+    CONF_WEB_FETCH_HEADERS,
     CONF_WEB_FETCH_URL,
-    CONF_WEB_HEADERS,
+    CONF_WEB_SEARCH_BODY,
+    CONF_WEB_SEARCH_HEADERS,
     CONF_WEB_SEARCH_URL,
     DOMAIN,
     LOGGER,
@@ -116,15 +118,17 @@ def _parse_json_object(
 
 
 def web_headers(
-    hass: HomeAssistant, options: Mapping[str, Any]
+    hass: HomeAssistant, options: Mapping[str, Any], header_key: str
 ) -> dict[str, str]:
-    """Render the profile's web-headers field.
+    """Render one web tool's header field.
 
-    The model endpoint's custom headers are deliberately NOT merged in:
-    they belong to the model provider, and leaking them to a third-party
-    search or fetch service would hand a stranger our API key.
+    Each web tool carries its own headers: users front different services
+    and each service carries its own credential. The model endpoint's
+    custom headers are deliberately NOT merged in: they belong to the model
+    provider, and leaking them to a third-party search or fetch service
+    would hand a stranger our API key.
     """
-    return render_merged_headers(hass, None, options.get(CONF_WEB_HEADERS))
+    return render_merged_headers(hass, None, options.get(header_key))
 
 
 async def http_request(
@@ -306,7 +310,10 @@ class CallApiTool(_ProfileTool):
             if err:
                 return llm.ToolResult(data={"content": err})
             json_body = parsed
-        headers = web_headers(hass, self.options)
+        headers: dict[str, str] = {}
+        # No profile-level headers for call_api: its URL is model-chosen,
+        # so a stored credential would leak to whichever service the model
+        # happens to call. Auth rides only in the per-call headers.
         raw_headers = tool_input.tool_args.get("headers")
         if raw_headers:
             parsed_h, err = _parse_json_object(raw_headers, "headers", plural=True)
@@ -358,11 +365,32 @@ class WebSearchTool(_ProfileTool):
                 data={"content": "No search endpoint is configured."}
             )
         query = str(tool_input.tool_args.get("query", ""))
-        status, text = await http_request(
-            hass,
-            _fill_template(template, "query", query),
-            headers=web_headers(hass, self.options),
-        )
+        headers = web_headers(hass, self.options, CONF_WEB_SEARCH_HEADERS)
+        body_template = self.options.get(CONF_WEB_SEARCH_BODY, "")
+        if body_template:
+            # A body template makes this a POST search API (e.g. Firecrawl,
+            # itself fronting a SearXNG); the query rides as a JSON string
+            # value, escaped once by dumps.
+            filled = body_template.replace("{query}", json.dumps(query)[1:-1])
+            try:
+                json_body = json.loads(filled)
+            except json.JSONDecodeError:
+                return llm.ToolResult(
+                    data={"content": "The configured search body is not valid JSON."}
+                )
+            if not isinstance(json_body, dict):
+                return llm.ToolResult(
+                    data={"content": "The configured search body must be a JSON object."}
+                )
+            status, text = await http_request(
+                hass, template, method="POST", headers=headers, json_body=json_body
+            )
+        else:
+            status, text = await http_request(
+                hass,
+                _fill_template(template, "query", query),
+                headers=headers,
+            )
         if status != 200:
             return llm.ToolResult(
                 data={"content": f"Search failed (HTTP {status or 'unreachable'})." if status else text}
@@ -374,6 +402,9 @@ class WebSearchTool(_ProfileTool):
                 data={"content": "Search returned something that is not JSON."}
             )
         results = payload.get("results") or payload.get("organic") or []
+        if not results and isinstance(payload.get("data"), dict):
+            # Firecrawl-style search responses: {"data": {"web": [...]}}.
+            results = payload["data"].get("web") or []
         if not isinstance(results, list):
             results = []
         lines: list[str] = []
@@ -417,7 +448,7 @@ class WebFetchTool(_ProfileTool):
                 data={"content": "No fetch endpoint is configured."}
             )
         target = str(tool_input.tool_args.get("url", ""))
-        headers = web_headers(hass, self.options)
+        headers = web_headers(hass, self.options, CONF_WEB_FETCH_HEADERS)
         body_template = self.options.get(CONF_WEB_FETCH_BODY, "")
         if body_template:
             # A body template makes this a POST converter-style API; the URL

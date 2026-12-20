@@ -105,11 +105,19 @@ CONF_ENABLE_CALL_API = "enable_call_api"
 # with {url} substituted as a string value.
 CONF_WEB_SEARCH_URL = "web_search_url"
 CONF_WEB_FETCH_URL = "web_fetch_url"
+# Optional JSON body template per web tool; the {query} / {url} placeholder
+# is filled as a JSON string value, and its presence turns the request into
+# a POST (converter-style APIs, e.g. Firecrawl).
+CONF_WEB_SEARCH_BODY = "web_search_body"
 CONF_WEB_FETCH_BODY = "web_fetch_body"
-# HTTP headers sent on web-tool requests only (the model endpoint's own
-# custom headers deliberately do not leak to third-party web backends).
-# Stored as YAML mapping text; same semantics as custom_headers.
-CONF_WEB_HEADERS = "web_headers"
+# Headers per web tool: different users front different services and each
+# service carries its own credential. Stored as YAML mapping text; same
+# semantics as custom_headers. The model provider's custom headers
+# deliberately do not leak to third-party web backends. call_api has no
+# profile-level headers on purpose — its URL is model-chosen, so auth rides
+# only in the per-call headers parameter.
+CONF_WEB_SEARCH_HEADERS = "web_search_headers"
+CONF_WEB_FETCH_HEADERS = "web_fetch_headers"
 # Allow web tools to reach private/loopback addresses. Off by default:
 # without it the agent cannot turn the internet tool into an SSRF probe
 # against the LAN. The user decides which hosts are reachable.
