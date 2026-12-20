@@ -333,3 +333,47 @@ def mock_create_speech() -> Generator[MagicMock]:
             mock_create.return_value
         )
         yield mock_create
+
+
+@pytest.fixture(autouse=True)
+def frontend_section_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate the config UI's nested submission when continuing subentry flows.
+
+    The settings screens group fields into data_entry_flow.section boxes, and
+    the frontend submits those fields nested under the section key. Flow tests
+    keep the flat *stored* shape for readability; this wrapper converts a flat
+    payload into the nested shape whenever the flow's current form actually
+    contains the matching section — so every test exercises exactly what a
+    real browser sends. Idempotent: an already-nested payload passes through.
+    """
+    from homeassistant.config_entries import ConfigSubentryFlowManager
+    from homeassistant.data_entry_flow import FlowResultType, section
+
+    original = ConfigSubentryFlowManager.async_configure
+
+    def _field_name(key: object) -> str:
+        marker = getattr(key, "schema", None)
+        return str(marker if marker is not None else key)
+
+    async def patched(self, flow_id, user_input=None):  # noqa: ANN001
+        if isinstance(user_input, dict):
+            flow = self._progress.get(flow_id)
+            step = flow.cur_step if flow else None
+            if step and step.get("type") is FlowResultType.FORM:
+                schema = step.get("data_schema")
+                if schema is not None and hasattr(schema, "schema"):
+                    payload = dict(user_input)
+                    for key, value in schema.schema.items():
+                        if not isinstance(value, section):
+                            continue
+                        inner = {}
+                        for inner_key in value.schema.schema:
+                            name = _field_name(inner_key)
+                            if name in payload:
+                                inner[name] = payload.pop(name)
+                        if inner:
+                            payload[_field_name(key)] = inner
+                    user_input = payload
+        return await original(self, flow_id, user_input)
+
+    monkeypatch.setattr(ConfigSubentryFlowManager, "async_configure", patched)

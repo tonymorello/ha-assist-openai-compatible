@@ -39,6 +39,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from . import (
     create_function_tool_call_item,
     create_message_item,
+    field_marker,
+    field_selector,
 )
 
 
@@ -939,7 +941,8 @@ async def test_request_parameters_field_is_local_editor(
     from homeassistant.helpers.selector import TemplateSelector
 
     flow, _ = await _reach_additional_step(hass, mock_config_entry)
-    selector = flow["data_schema"].schema[CONF_REQUEST_PARAMETERS]
+    # The field rides in the context-injection section now — look through it.
+    selector = field_selector(flow["data_schema"].schema, CONF_REQUEST_PARAMETERS)
     assert isinstance(selector, TemplateSelector)
 
 
@@ -981,7 +984,8 @@ async def test_request_parameters_multiline_persists_and_prefills(
             CONF_LLM_HASS_API: ["assist"],
         },
     )
-    marker = next(
-        k for k in flow["data_schema"].schema if k.schema == CONF_REQUEST_PARAMETERS
-    )
+    # The field rides in the context-injection section now; its marker is
+    # found through the grouping and still carries the stored YAML.
+    marker = field_marker(flow["data_schema"].schema, CONF_REQUEST_PARAMETERS)
+    assert marker is not None
     assert marker.description == {"suggested_value": 'x: 1\ny: "{{ 1 + 1 }}"'}

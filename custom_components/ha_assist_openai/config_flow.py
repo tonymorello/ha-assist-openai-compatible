@@ -23,6 +23,7 @@ from homeassistant.const import (
     CONF_PROMPT,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section as flow_section
 from homeassistant.helpers import llm
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
@@ -106,6 +107,15 @@ from .const import (
     RECOMMENDED_TOP_P,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_TTS_SPEED,
+    SECTION_CONTEXT_INJECTION,
+    SECTION_GENERATION,
+    SECTION_HEADERS,
+    SECTION_IDENTITY_HISTORY,
+    SECTION_NAMES,
+    SECTION_PERSONA,
+    SECTION_VOICE,
+    SECTION_WEB_FETCH,
+    SECTION_WEB_SEARCH,
 )
 from .model_list import (
     async_fetch_audio_model_ids,
@@ -236,6 +246,66 @@ def custom_headers_field(options: dict[str, Any]) -> Any:
             default=yaml_prefill(options.get(CONF_CUSTOM_HEADERS, "")),
         ): TemplateSelector()
     }
+
+
+def _field_name(key: Any) -> str:
+    """The plain option key behind a schema marker (or a bare key)."""
+    return str(key.schema if isinstance(key, vol.Marker) else key)
+
+
+def _section_box(
+    fields: VolDictType, options: Mapping[str, Any], *, fresh: bool
+) -> Any:
+    """A collapsible settings group (data_entry_flow.section).
+
+    Collapse state is static per render — the frontend does not re-expand a
+    section when its toggle is ticked — so a group opens when the profile is
+    being configured fresh (the user deliberately reached it) or when it
+    already carries stored values, and stays closed otherwise. The key itself
+    is UI-only: nothing under it is ever stored.
+    """
+    configured = any(_field_name(key) in options for key in fields)
+    return flow_section(
+        vol.Schema(fields), {"collapsed": not (fresh or configured)}
+    )
+
+
+def _flatten_section_input(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Merge the nested section dicts the form submits back into flat keys.
+
+    Storage, validation and the read path all keep the flat option shape;
+    sections exist only on screen.
+    """
+    flat: dict[str, Any] = {}
+    for key, value in user_input.items():
+        if key in SECTION_NAMES and isinstance(value, Mapping):
+            flat.update(value)
+        else:
+            flat[key] = value
+    return flat
+
+
+def _section_suggestions(
+    step_schema: VolDictType, options: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Fold flat stored values under their section keys.
+
+    add_suggested_values_to_schema recurses a section only when the suggested
+    mapping carries a dict under the section key, so the flat stored shape
+    must be nested to prefill section fields.
+    """
+    suggested = dict(options)
+    for key, value in step_schema.items():
+        name = _field_name(key)
+        if isinstance(value, flow_section):
+            inner = {
+                _field_name(inner_key): options[_field_name(inner_key)]
+                for inner_key in value.schema.schema
+                if _field_name(inner_key) in options
+            }
+            if inner:
+                suggested[name] = inner
+    return suggested
 
 
 def process_custom_headers(
@@ -577,7 +647,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         )
 
         if self._subentry_type == "conversation":
-            step_schema.update(
+            # Persona is worth reading once, not on every screen: the
+            # instructions and the tool surface ride in a group that opens
+            # only when they already carry stored values.
+            step_schema[vol.Optional(SECTION_PERSONA)] = _section_box(
                 {
                     vol.Optional(
                         CONF_PROMPT,
@@ -590,7 +663,9 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     vol.Optional(CONF_LLM_HASS_API): SelectSelector(
                         SelectSelectorConfig(options=hass_apis, multiple=True)
                     ),
-                }
+                },
+                options,
+                fresh=False,
             )
 
         # The model belongs on the first screen. Picking one is the entire
@@ -609,12 +684,16 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
 
         # Headers ride on every request this endpoint makes, whatever its
         # type: the provider's own live on the entry, this field adds the
-        # profile's overrides.
-        step_schema.update(custom_headers_field(options))
+        # profile's overrides. The field hides in a group until the profile
+        # actually sets any.
+        step_schema[vol.Optional(SECTION_HEADERS)] = _section_box(
+            custom_headers_field(options), options, fresh=False
+        )
 
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _flatten_section_input(user_input)
             if user_input.get(CONF_LLM_HASS_API) is None:
                 user_input.pop(CONF_LLM_HASS_API, None)
 
@@ -660,7 +739,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), options
+                vol.Schema(step_schema), _section_suggestions(step_schema, options)
             ),
             errors=errors,
         )
@@ -672,28 +751,38 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         options = self.options
         errors: dict[str, str] = {}
 
+        # The generation knobs hide in a group: most endpoints never need
+        # them. The unticked-recommended path opens them (fresh=True), and so
+        # does any profile that already tunes them.
+        # CONF_CHAT_MODEL is asked on the init step, so that it is
+        # reachable without unticking "recommended" first.
         step_schema: VolDictType = {
-            # CONF_CHAT_MODEL is asked on the init step, so that it is
-            # reachable without unticking "recommended" first.
-            vol.Optional(
-                CONF_MAX_TOKENS,
-                default=RECOMMENDED_MAX_TOKENS,
-            ): int,
-            vol.Optional(
-                CONF_TOP_P,
-                default=RECOMMENDED_TOP_P,
-            ): NumberSelector(NumberSelectorConfig(min=0, max=1, step=0.05)),
-            vol.Optional(
-                CONF_TEMPERATURE,
-                default=RECOMMENDED_TEMPERATURE,
-            ): NumberSelector(NumberSelectorConfig(min=0, max=2, step=0.05)),
+            vol.Optional(SECTION_GENERATION): _section_box(
+                {
+                    vol.Optional(
+                        CONF_MAX_TOKENS,
+                        default=RECOMMENDED_MAX_TOKENS,
+                    ): int,
+                    vol.Optional(
+                        CONF_TOP_P,
+                        default=RECOMMENDED_TOP_P,
+                    ): NumberSelector(NumberSelectorConfig(min=0, max=1, step=0.05)),
+                    vol.Optional(
+                        CONF_TEMPERATURE,
+                        default=RECOMMENDED_TEMPERATURE,
+                    ): NumberSelector(NumberSelectorConfig(min=0, max=2, step=0.05)),
+                },
+                options,
+                fresh=self._is_new,
+            ),
         }
 
         if self._subentry_type == "conversation":
             # Context injection only makes sense for a live agent: the
             # template is rendered per request and inserted just before the
-            # final user message.
-            step_schema.update(
+            # final user message. Request parameters ride the same part of
+            # the request (the body), so they share the group.
+            step_schema[vol.Optional(SECTION_CONTEXT_INJECTION)] = _section_box(
                 {
                     vol.Optional(
                         CONF_CONTENT_INJECTION_METHOD, default="off"
@@ -725,18 +814,16 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_REQUEST_PARAMETERS,
                         default="",
                     ): TemplateSelector(),
-                    vol.Optional(
-                        CONF_PASS_SESSION_ID,
-                        default=options.get(CONF_PASS_SESSION_ID, False),
-                    ): BooleanSelector(),
-                    vol.Optional(
-                        CONF_PASS_USER_ID,
-                        default=options.get(CONF_PASS_USER_ID, False),
-                    ): BooleanSelector(),
-                    # Voice follow-up controls. The two tool toggles default to
-                    # on (matching current deployments); only a deliberate
-                    # opt-out is stored. always-follow-up forces the mic open
-                    # after every turn regardless of the tool.
+                },
+                options,
+                fresh=self._is_new,
+            )
+            # Voice follow-up controls. The two tool toggles default to
+            # on (matching current deployments); only a deliberate
+            # opt-out is stored. always-follow-up forces the mic open
+            # after every turn regardless of the tool.
+            step_schema[vol.Optional(SECTION_VOICE)] = _section_box(
+                {
                     vol.Optional(
                         CONF_ENABLE_SILENT_RESPONSES,
                         default=options.get(CONF_ENABLE_SILENT_RESPONSES, True),
@@ -756,6 +843,20 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_LOCAL_INTENTS_FIRST,
                         default=options.get(CONF_LOCAL_INTENTS_FIRST, True),
                     ): BooleanSelector(),
+                },
+                options,
+                fresh=self._is_new,
+            )
+            step_schema[vol.Optional(SECTION_IDENTITY_HISTORY)] = _section_box(
+                {
+                    vol.Optional(
+                        CONF_PASS_SESSION_ID,
+                        default=options.get(CONF_PASS_SESSION_ID, False),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_PASS_USER_ID,
+                        default=options.get(CONF_PASS_USER_ID, False),
+                    ): BooleanSelector(),
                     # History trim: send at most N previous conversation rounds
                     # (tool rounds stay intact, the current request always
                     # rides). Blank = full history; 0 = current round only.
@@ -765,10 +866,14 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     vol.Optional(CONF_MAX_HISTORY_ROUNDS): NumberSelector(
                         NumberSelectorConfig(min=0, max=48, step=1, mode="box")
                     ),
-                }
+                },
+                options,
+                fresh=self._is_new,
             )
 
         if user_input is not None:
+            user_input = _flatten_section_input(user_input)
+
             # Drop unset features so a profile only records what it enables.
             # Removal must clear the stored options too: on reconfigure
             # `options` starts from the saved data, so popping only from
@@ -829,7 +934,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="additional",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), suggested
+                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
             errors=errors,
         )
@@ -861,14 +966,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 CONF_ENABLE_CALL_API,
                 default=options.get(CONF_ENABLE_CALL_API, False),
             ): BooleanSelector(),
-            vol.Optional(
-                CONF_ENABLE_WEB_SEARCH,
-                default=options.get(CONF_ENABLE_WEB_SEARCH, False),
-            ): BooleanSelector(),
-            vol.Optional(
-                CONF_ENABLE_WEB_FETCH,
-                default=options.get(CONF_ENABLE_WEB_FETCH, False),
-            ): BooleanSelector(),
             # Private and loopback targets are refused unless the user
             # opens this: a general HTTP tool without the guard lets the
             # agent probe every service on the LAN.
@@ -876,46 +973,66 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 CONF_ALLOW_INTERNAL_URLS,
                 default=options.get(CONF_ALLOW_INTERNAL_URLS, False),
             ): BooleanSelector(),
-            # Request templates: {query} / {url} are percent-encoded at
-            # call time. Rendered even while the matching tool is off so
-            # an existing endpoint stays visible and enabling the tool on
-            # this same submit does not lose it.
-            # Field order groups by tool: search endpoint, search headers,
-            # search body, then fetch endpoint, fetch headers, fetch body —
-            # read top to bottom and each tool is complete before the next
-            # one starts. A body template (with {query} / {url} as a string
-            # value) turns the request into a POST to a converter-style
-            # API; without it the request is a GET on the URL template.
-            # Headers per tool: different backends carry different
-            # credentials. The model endpoint's custom headers deliberately
-            # stay with the model provider.
-            vol.Optional(
-                CONF_WEB_SEARCH_URL,
-                description={"suggested_value": options.get(CONF_WEB_SEARCH_URL, "")},
-            ): TextSelector(),
-            vol.Optional(
-                CONF_WEB_SEARCH_HEADERS,
-                default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
-            ): TemplateSelector(),
-            vol.Optional(
-                CONF_WEB_SEARCH_BODY,
-                description={"suggested_value": options.get(CONF_WEB_SEARCH_BODY, "")},
-            ): TemplateSelector(),
-            vol.Optional(
-                CONF_WEB_FETCH_URL,
-                description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
-            ): TextSelector(),
-            vol.Optional(
-                CONF_WEB_FETCH_HEADERS,
-                default=yaml_prefill(options.get(CONF_WEB_FETCH_HEADERS, "")),
-            ): TemplateSelector(),
-            vol.Optional(
-                CONF_WEB_FETCH_BODY,
-                description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
-            ): TemplateSelector(),
+            # Each web tool is a box complete in itself: its toggle,
+            # endpoint, headers and body. Request templates: {query} /
+            # {url} are percent-encoded at call time; without a body the
+            # request is a GET on the URL template, and a body (with
+            # {query} / {url} as string values) turns it into a POST to
+            # a converter-style API. Headers per tool: different backends
+            # carry different credentials; the model endpoint's custom
+            # headers deliberately stay with the model provider. Endpoints
+            # render even while the matching tool is off so an existing
+            # one stays visible — enabling the tool on this same submit
+            # does not lose it.
+            vol.Optional(SECTION_WEB_SEARCH): _section_box(
+                {
+                    vol.Optional(
+                        CONF_ENABLE_WEB_SEARCH,
+                        default=options.get(CONF_ENABLE_WEB_SEARCH, False),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_WEB_SEARCH_URL,
+                        description={"suggested_value": options.get(CONF_WEB_SEARCH_URL, "")},
+                    ): TextSelector(),
+                    vol.Optional(
+                        CONF_WEB_SEARCH_HEADERS,
+                        default=yaml_prefill(options.get(CONF_WEB_SEARCH_HEADERS, "")),
+                    ): TemplateSelector(),
+                    vol.Optional(
+                        CONF_WEB_SEARCH_BODY,
+                        description={"suggested_value": options.get(CONF_WEB_SEARCH_BODY, "")},
+                    ): TemplateSelector(),
+                },
+                options,
+                fresh=self._is_new,
+            ),
+            vol.Optional(SECTION_WEB_FETCH): _section_box(
+                {
+                    vol.Optional(
+                        CONF_ENABLE_WEB_FETCH,
+                        default=options.get(CONF_ENABLE_WEB_FETCH, False),
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_WEB_FETCH_URL,
+                        description={"suggested_value": options.get(CONF_WEB_FETCH_URL, "")},
+                    ): TextSelector(),
+                    vol.Optional(
+                        CONF_WEB_FETCH_HEADERS,
+                        default=yaml_prefill(options.get(CONF_WEB_FETCH_HEADERS, "")),
+                    ): TemplateSelector(),
+                    vol.Optional(
+                        CONF_WEB_FETCH_BODY,
+                        description={"suggested_value": options.get(CONF_WEB_FETCH_BODY, "")},
+                    ): TemplateSelector(),
+                },
+                options,
+                fresh=self._is_new,
+            ),
         }
 
         if user_input is not None:
+            user_input = _flatten_section_input(user_input)
+
             def drop(key: str) -> None:
                 user_input.pop(key, None)
                 options.pop(key, None)
@@ -992,7 +1109,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="tools",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), suggested
+                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
             errors=errors,
             # The frontend localizes descriptions through IntlMessageFormat,
