@@ -107,6 +107,7 @@ from .const import (
     RECOMMENDED_TOP_P,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_TTS_SPEED,
+    SECTION_ADVANCED,
     SECTION_CONTEXT_INJECTION,
     SECTION_GENERATION,
     SECTION_HEADERS,
@@ -1473,28 +1474,32 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 vol.Optional(
                     CONF_TTS_NORMALIZE_TEXT, default=DEFAULT_TTS_NORMALIZE_TEXT
                 ): BooleanSelector(),
-                # Custom request parameters: same local multiline field as
-                # the conversation profile (one "key=value" per line);
-                # rendered values go to the speech body via extra_body.
-                # Unset stores nothing.
+            }
+        )
+        # Custom request parameters, pronunciation substitutions and headers
+        # are the endpoint-tuning trio: off the screen until a profile
+        # actually carries them. Unset stores nothing; the rendered values
+        # go to the speech body via extra_body, substitutions apply to the
+        # text sent to the speech model only (the chat log keeps the
+        # original words), and headers ride on every speech request.
+        step_schema[vol.Optional(SECTION_ADVANCED)] = _section_box(
+            {
                 vol.Optional(
                     CONF_REQUEST_PARAMETERS,
                     default="",
                 ): TemplateSelector(),
-                # Pronunciation substitutions: a YAML mapping of word ->
-                # notation applied to the text sent to the speech model
-                # only. The chat log keeps the original words. Unset
-                # stores nothing. Same editor widget as request parameters.
                 vol.Optional(
                     CONF_TTS_WORD_SUBSTITUTIONS,
                     default="",
                 ): TemplateSelector(),
-            }
+                **custom_headers_field(options),
+            },
+            options,
+            fresh=False,
         )
-        # Headers ride on every speech request this endpoint makes.
-        step_schema.update(custom_headers_field(options))
 
         if user_input is not None:
+            user_input = _flatten_section_input(user_input)
             process_custom_headers(user_input, options, errors)
             if CONF_REQUEST_PARAMETERS in user_input:
                 if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
@@ -1557,15 +1562,21 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                 )
 
         # Prefill with the stored YAML text (legacy pair lists render as YAML).
+        # Both YAML fields are prefilled into the suggested mapping so the
+        # section prefill below carries text, not raw stored dicts.
         suggested = dict(options)
         if suggested.get(CONF_REQUEST_PARAMETERS):
             suggested[CONF_REQUEST_PARAMETERS] = yaml_prefill(
                 suggested[CONF_REQUEST_PARAMETERS]
             )
+        if suggested.get(CONF_CUSTOM_HEADERS):
+            suggested[CONF_CUSTOM_HEADERS] = yaml_prefill(
+                suggested[CONF_CUSTOM_HEADERS]
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), suggested
+                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
             errors=errors,
         )

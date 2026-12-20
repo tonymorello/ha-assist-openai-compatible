@@ -200,6 +200,7 @@ RECOMMENDED_TTS_SPEED = 1.0
 # option keys above before saving.
 SECTION_PERSONA = "persona"
 SECTION_HEADERS = "headers"
+SECTION_ADVANCED = "advanced"
 SECTION_GENERATION = "generation"
 SECTION_CONTEXT_INJECTION = "context_injection"
 SECTION_VOICE = "voice"
@@ -210,6 +211,7 @@ SECTION_NAMES = frozenset(
     {
         SECTION_PERSONA,
         SECTION_HEADERS,
+        SECTION_ADVANCED,
         SECTION_GENERATION,
         SECTION_CONTEXT_INJECTION,
         SECTION_VOICE,
