@@ -18,6 +18,7 @@ from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
+    CONF_REQUEST_PARAMETERS,
     DOMAIN,
     RECOMMENDED_STT_OPTIONS,
 )
@@ -180,8 +181,37 @@ async def test_no_headers_sends_no_extra_headers(
 ) -> None:
     """The common case stays untouched: no extra_headers key at all."""
     entity = _stt_entity(
-        hass, Transcription(text="hello", model="whisper-medium-en")
+        hass, Transcription(text="hello", model="voicepipe")
     )
     await _process(entity)
     kwargs = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs
     assert "extra_headers" not in kwargs
+
+
+async def test_request_parameters_reach_transcription_body(
+    hass: HomeAssistant,
+) -> None:
+    """The profile's YAML request parameters ride the transcription body via
+    extra_body — e.g. `style: auto` selects the audio endpoint's scored
+    attribution view (feature 2026-12-21, mirroring the TTS profile)."""
+    entity = _stt_entity(
+        hass,
+        Transcription(text="hello", model="voicepipe"),
+        subentry_data={CONF_REQUEST_PARAMETERS: "style: auto"},
+    )
+    await _process(entity)
+    body = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs[
+        "extra_body"
+    ]
+    assert body == {"style": "auto"}
+
+
+async def test_no_parameters_sends_no_extra_body(
+    hass: HomeAssistant,
+) -> None:
+    """The common case stays untouched: no extra_body key without a chat
+    session and without stored parameters."""
+    entity = _stt_entity(hass, Transcription(text="hello", model="voicepipe"))
+    await _process(entity)
+    kwargs = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs
+    assert "extra_body" not in kwargs
