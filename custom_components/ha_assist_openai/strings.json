@@ -311,12 +311,14 @@
             "chat_model": "Model",
             "name": "[%key:common::config_flow::data::name%]",
             "prompt": "[%key:common::config_flow::data::prompt%]",
-            "custom_headers": "Custom HTTP headers"
+            "custom_headers": "Custom HTTP headers",
+            "request_parameters": "Custom request parameters"
           },
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
             "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
-            "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+            "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]",
+            "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass audio-endpoint features such as `style: auto` for speaker-attributed responses. Templates have the Home Assistant template environment (states, now(), template globals)."
           }
         }
       }

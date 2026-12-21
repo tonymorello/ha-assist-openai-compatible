@@ -11,10 +11,11 @@ from openai import OpenAIError
 from homeassistant.components import stt
 from homeassistant.const import CONF_PROMPT
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.chat_session import current_session
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_CHAT_MODEL, DEFAULT_STT_PROMPT
+from .const import CONF_CHAT_MODEL, CONF_REQUEST_PARAMETERS, DEFAULT_STT_PROMPT
 from .entity import OpenAIBaseLLMEntity
 
 if TYPE_CHECKING:
@@ -216,6 +217,16 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
         # unscoped bucket.
         kwargs: dict[str, Any] = {}
         body: dict[str, Any] = {}
+        # Profile request parameters (YAML mapping, same contract as the
+        # conversation and TTS profiles): merged into the transcription body
+        # via extra_body, so attribution-aware audio endpoints can receive
+        # e.g. `style: auto`. Integration-managed fields below win over
+        # stored ones of the same name. A broken template logs and sends
+        # without the parameters rather than failing the utterance.
+        try:
+            body.update(self._render_request_parameters(options))
+        except HomeAssistantError:
+            _LOGGER.exception("Error rendering STT request parameters")
         session = current_session.get()
         # Custom HTTP headers (provider merged with this profile's), same
         # merge rules as every other endpoint. The session id below is
@@ -239,6 +250,7 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
                 # Field "username", not "user": user is a reserved
                 # OpenAI transcription parameter and gateways consume it.
                 body["username"] = user.name or owner
+        if body:
             kwargs["extra_body"] = body
         if custom_headers:
             kwargs["extra_headers"] = custom_headers

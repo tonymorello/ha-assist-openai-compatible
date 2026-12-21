@@ -311,12 +311,14 @@
             "chat_model": "Model",
             "name": "Name",
             "prompt": "Instructions",
-            "custom_headers": "Custom HTTP headers"
+            "custom_headers": "Custom HTTP headers",
+            "request_parameters": "Custom request parameters"
           },
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
             "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+            "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass audio-endpoint features such as `style: auto` for speaker-attributed responses. Templates have the Home Assistant template environment (states, now(), template globals)."
           }
         }
       }

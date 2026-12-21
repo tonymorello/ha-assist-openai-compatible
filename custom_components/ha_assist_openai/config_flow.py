@@ -1288,7 +1288,23 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
         # Headers ride on every transcription request this endpoint makes.
         step_schema.update(custom_headers_field(options))
 
+        # Custom request parameters: same contract as the conversation and
+        # TTS profiles — a YAML mapping merged into the transcription body
+        # via extra_body (e.g. `style: auto` for attribution-aware audio
+        # endpoints). String values are Jinja templates rendered per request.
+        # Off stores nothing.
+        step_schema[vol.Optional(CONF_REQUEST_PARAMETERS, default="")] = TemplateSelector()
+
         if user_input is not None:
+            if CONF_REQUEST_PARAMETERS in user_input:
+                if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
+                    errors[CONF_REQUEST_PARAMETERS] = error
+                user_input[CONF_REQUEST_PARAMETERS] = yaml_field_text(
+                    user_input[CONF_REQUEST_PARAMETERS]
+                )
+            if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
+                user_input.pop(CONF_REQUEST_PARAMETERS, None)
+                options.pop(CONF_REQUEST_PARAMETERS, None)
             options.update(user_input)
             process_custom_headers(user_input, options, errors)
             if not errors:
