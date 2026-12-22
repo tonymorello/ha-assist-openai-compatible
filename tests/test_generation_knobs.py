@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 from homeassistant.components import conversation
 from homeassistant.core import Context, HomeAssistant
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_API_DIALECT,
     CONF_CHAT_MODEL,
     CONF_INCLUDE_PRIOR_THINKING,
@@ -18,7 +18,7 @@ from custom_components.ha_assist_openai.const import (
     DIALECT_CHAT,
     EVENT_GENERATION_COMPLETE,
 )
-from custom_components.ha_assist_openai.entity import (
+from custom_components.ha_assist_openai_compatible.entity import (
     _chat_messages_from_input,
     _trim_history_rounds,
 )

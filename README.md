@@ -1,4 +1,4 @@
-# Assist OpenAI for Home Assistant
+# Assist OpenAI-Compatible for Home Assistant
 
 Home Assistant's conversation agent, AI Task, speech-to-text and text-to-speech pointed
 at **any OpenAI-shaped endpoint**: LiteLLM, vLLM, llama.cpp, a gateway of your own, or
@@ -38,7 +38,7 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
   session-id metadata, tool-call budget, history trimming (send at most N previous
   conversation rounds, tool rounds kept whole — for small-context servers), prior
   reasoning replay toggle for the Chat dialect, and a
-  `ha_assist_openai_generation_complete` event per request (status,
+  `ha_assist_openai_compatible_generation_complete` event per request (status,
   token usage, time-to-first-token) for observability
 - **AI Task** — for `ai_task.generate_data` / image generation
 - **Speech-to-text** — an STT entity
@@ -58,18 +58,18 @@ Home Assistant 2026.11 replaced HACS with the built-in
 existing HACS installs over by itself. Every supported Home Assistant release has it.
 
 1. **Settings → Marketplace → Add from link**
-2. Enter `tonymorello/ha-assist-openai` under **GitHub link** and select **Add** (the
+2. Enter `tonymorello/ha-assist-openai-compatible` under **GitHub link** and select **Add** (the
    first time, Marketplace asks you to connect GitHub with a device sign-in code)
 3. Open the repository's page, select **Install**, and restart Home Assistant if the
    Marketplace asks you to
-4. **Settings → Devices & services → Add integration → Assist OpenAI**
+4. **Settings → Devices & services → Add integration → Assist OpenAI-Compatible**
 
 Marketplace reads this repository's GitHub releases and its `hacs.json`, which
 refuses installs on unsupported Home Assistant versions.
 
 ### Manual
 
-Copy `custom_components/ha_assist_openai/` into your Home Assistant
+Copy `custom_components/ha_assist_openai_compatible/` into your Home Assistant
 `config/custom_components/` directory and restart. Nothing enforces the version
 floor on a manual install — check **Settings → About** first.
 
@@ -212,11 +212,11 @@ installs custom-integration requirements against its own package constraints, so
 exact pin stops the integration loading whenever core bumps `openai`.
 
 Base-URL handling lives in its own module,
-[`url_util.py`](custom_components/ha_assist_openai/url_util.py).
+[`url_util.py`](custom_components/ha_assist_openai_compatible/url_util.py).
 
 Installing this alongside other OpenAI integrations is fine — different domain, separate
 config entries. So is installing it next to other local OpenAI integrations: this one's
-domain is `ha_assist_openai`, chosen to coexist. This is **not** an official
+domain is `ha_assist_openai_compatible`, chosen to coexist. This is **not** an official
 Home Assistant integration and is not affiliated with or endorsed by OpenAI.
 
 ## Development

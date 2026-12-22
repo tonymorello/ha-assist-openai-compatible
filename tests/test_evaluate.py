@@ -15,18 +15,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.ha_assist_openai.ai_task import (
+from custom_components.ha_assist_openai_compatible.ai_task import (
     _systemone_answer,
     _systemone_question,
     _systemone_url,
 )
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
     DOMAIN,
 )
-from custom_components.ha_assist_openai.model_list import (
+from custom_components.ha_assist_openai_compatible.model_list import (
     async_fetch_decision_model_ids,
 )
 
@@ -248,7 +248,7 @@ async def _setup_evaluator(
     entry.add_to_hass(hass)
 
     with patch(
-        "custom_components.ha_assist_openai.openai.AsyncOpenAI"
+        "custom_components.ha_assist_openai_compatible.openai.AsyncOpenAI"
     ) as mock_client:
         client = mock_client.return_value
         client.platform_headers = lambda: {}

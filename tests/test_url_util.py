@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.ha_assist_openai.url_util import (
+from custom_components.ha_assist_openai_compatible.url_util import (
     CredentialsInBaseURL,
     InvalidBaseURL,
     normalize_base_url,

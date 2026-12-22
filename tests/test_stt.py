@@ -14,7 +14,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from openai.types.audio import Transcription
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
@@ -22,7 +22,7 @@ from custom_components.ha_assist_openai.const import (
     DOMAIN,
     RECOMMENDED_STT_OPTIONS,
 )
-from custom_components.ha_assist_openai.stt import OpenAISTTEntity
+from custom_components.ha_assist_openai_compatible.stt import OpenAISTTEntity
 
 from .conftest import TEST_BASE_URL
 

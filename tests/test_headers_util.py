@@ -9,7 +9,7 @@ request.
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.ha_assist_openai.headers_util import (
+from custom_components.ha_assist_openai_compatible.headers_util import (
     render_merged_headers,
 )
 

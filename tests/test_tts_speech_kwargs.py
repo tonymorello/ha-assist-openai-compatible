@@ -8,12 +8,12 @@ asked for. An empty prompt must be indistinguishable from no prompt at all.
 
 from homeassistant.components.tts import ATTR_VOICE
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_PROMPT,
     CONF_TTS_SPEED,
 )
-from custom_components.ha_assist_openai.tts import OpenAITTSEntity
+from custom_components.ha_assist_openai_compatible.tts import OpenAITTSEntity
 
 
 def _kwargs(options: dict, message: str = "hello") -> dict:

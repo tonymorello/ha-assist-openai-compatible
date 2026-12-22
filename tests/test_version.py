@@ -9,7 +9,7 @@ import pytest
 MANIFEST = (
     Path(__file__).resolve().parent.parent
     / "custom_components"
-    / "ha_assist_openai"
+    / "ha_assist_openai_compatible"
     / "manifest.json"
 )
 
