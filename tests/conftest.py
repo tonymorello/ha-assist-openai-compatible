@@ -1,4 +1,4 @@
-"""Fixtures for ha_assist_openai tests."""
+"""Fixtures for ha_assist_openai_compatible tests."""
 
 from collections.abc import AsyncGenerator, Generator
 from typing import Any
@@ -21,7 +21,7 @@ from openai.types.responses import (
 from openai.types.responses.response import IncompleteDetails
 import pytest
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     DEFAULT_AI_TASK_NAME,

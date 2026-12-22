@@ -18,7 +18,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTEXT_INJECTION_TEMPLATE,
@@ -210,7 +210,7 @@ async def test_broken_template_is_an_error_not_silently_dropped(
 
 async def test_no_injection_when_last_item_is_not_user() -> None:
     """Mid-tool-loop requests must never be disturbed."""
-    from custom_components.ha_assist_openai.entity import OpenAIBaseLLMEntity
+    from custom_components.ha_assist_openai_compatible.entity import OpenAIBaseLLMEntity
 
     messages = [
         {"type": "message", "role": "user", "content": "hi"},

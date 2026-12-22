@@ -21,7 +21,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 import probatio
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_PROMPT,
     CONF_RECOMMENDED,
@@ -49,7 +49,7 @@ EXPECTED_SECTIONS = {
 
 def _flow_supplied_tokens() -> set[str]:
     """Placeholder keys the flow actually passes to async_show_form."""
-    src = open("custom_components/ha_assist_openai/config_flow.py").read()
+    src = open("custom_components/ha_assist_openai_compatible/config_flow.py").read()
     keys: set[str] = set()
     for match in re.finditer(
         r"description_placeholders=\{(?:[^{}]|\{[^{}]*\})*\}", src, re.DOTALL
@@ -76,7 +76,7 @@ def test_no_unbound_brace_tokens() -> None:
     """
     allowed = _flow_supplied_tokens()
     strings = json.load(
-        open("custom_components/ha_assist_openai/strings.json")
+        open("custom_components/ha_assist_openai_compatible/strings.json")
     )
     offenders = [
         (path, text)
@@ -90,7 +90,7 @@ def test_no_unbound_brace_tokens() -> None:
 def test_en_json_ships_section_names() -> None:
     """The generated catalog carries the section titles the UI renders."""
     en = json.load(
-        open("custom_components/ha_assist_openai/translations/en.json")
+        open("custom_components/ha_assist_openai_compatible/translations/en.json")
     )
     for (subentry_type, step_id), sections in EXPECTED_SECTIONS.items():
         shipped = en["config_subentries"][subentry_type]["step"][step_id]

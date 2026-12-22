@@ -1,4 +1,4 @@
-"""Test helpers for the Assist OpenAI integration."""
+"""Test helpers for the Assist OpenAI-Compatible integration."""
 
 from typing import Any
 

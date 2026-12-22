@@ -1,4 +1,4 @@
-"""Constants for the Assist OpenAI integration."""
+"""Constants for the Assist OpenAI-Compatible integration."""
 
 import logging
 from typing import Any
@@ -6,7 +6,7 @@ from typing import Any
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.helpers import llm
 
-DOMAIN = "ha_assist_openai"
+DOMAIN = "ha_assist_openai_compatible"
 LOGGER: logging.Logger = logging.getLogger(__package__)
 
 CONF_BASE_URL = "base_url"
@@ -22,7 +22,7 @@ DEFAULT_AI_TASK_NAME = "Local AI Task"
 DEFAULT_EVALUATE_NAME = "Local Evaluate"
 DEFAULT_STT_NAME = "Local STT"
 DEFAULT_TTS_NAME = "Local TTS"
-DEFAULT_NAME = "Assist OpenAI"
+DEFAULT_NAME = "Assist OpenAI-Compatible"
 
 CONF_CHAT_MODEL = "chat_model"
 CONF_API_DIALECT = "api_dialect"

@@ -1,4 +1,4 @@
-"""Config flow for the Assist OpenAI integration."""
+"""Config flow for the Assist OpenAI-Compatible integration."""
 
 import json
 import logging
@@ -347,7 +347,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
 
 
 class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Assist OpenAI."""
+    """Handle a config flow for Assist OpenAI-Compatible."""
 
     VERSION = 2
     MINOR_VERSION = 10
@@ -413,7 +413,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
             description_placeholders={
-                "instructions_url": "https://github.com/tonymorello/ha-assist-openai#configuration",
+                "instructions_url": "https://github.com/tonymorello/ha-assist-openai-compatible#configuration",
             },
         )
 
@@ -524,7 +524,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
             description_placeholders={
-                "instructions_url": "https://github.com/tonymorello/ha-assist-openai#configuration",
+                "instructions_url": "https://github.com/tonymorello/ha-assist-openai-compatible#configuration",
             },
         )
 

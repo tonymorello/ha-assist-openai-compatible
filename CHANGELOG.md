@@ -1,6 +1,6 @@
 # Changelog
 
-Versions match `custom_components/ha_assist_openai/manifest.json` and the `v*` release
+Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
 ## 0.1.0 — unreleased
@@ -30,7 +30,7 @@ are no compatibility shims for older releases.
   `conversation_id` in scope).
   tool-call budget, local-intents-first, history round trimming (explicit N, blank
   sends everything), prior-thinking replay toggle (Chat dialect),
-  `ha_assist_openai_generation_complete` observability event,
+  `ha_assist_openai_compatible_generation_complete` observability event,
   `stop_talking`/`follow_up` voice controls,
   sentence-pipelined streaming TTS with per-profile pronunciation word substitutions
   (a YAML mapping applied to the request only — chat logs keep the original words)

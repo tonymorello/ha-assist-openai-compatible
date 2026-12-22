@@ -20,7 +20,7 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
@@ -53,7 +53,7 @@ async def test_main_reconfigure_error_keeps_typed_values(
 
     typed_url = "http://192.0.2.99:8000/v1"
     with patch(
-        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
             response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
@@ -105,7 +105,7 @@ async def test_main_reconfigure_cleared_headers_survive_error(
     assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a: b"
 
     with patch(
-        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
             response=httpx.Response(401, request=httpx.Request("GET", "https://example.test/v1/models")),
@@ -142,7 +142,7 @@ async def test_main_reconfigure_removes_cleared_headers(
     )
 
     with patch(
-        "custom_components.ha_assist_openai.config_flow.openai.resources.models.AsyncModels.list",
+        "custom_components.ha_assist_openai_compatible.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
     ):
         flow = await hass.config_entries.flow.async_configure(

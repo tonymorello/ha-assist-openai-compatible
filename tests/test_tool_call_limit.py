@@ -15,11 +15,11 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import intent
 
 from . import create_function_tool_call_item, create_message_item
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_MAX_TOOL_CALLS,
 )
-from custom_components.ha_assist_openai.entity import MAX_TOOL_ITERATIONS
+from custom_components.ha_assist_openai_compatible.entity import MAX_TOOL_ITERATIONS
 from pytest_homeassistant.common import MockConfigEntry
 
 MODEL = "gyro-m"

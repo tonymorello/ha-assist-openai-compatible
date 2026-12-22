@@ -1,6 +1,6 @@
 {
-  "domain": "ha_assist_openai",
-  "name": "Assist OpenAI",
+  "domain": "ha_assist_openai_compatible",
+  "name": "Assist OpenAI-Compatible",
   "after_dependencies": [
     "assist_pipeline",
     "intent"
@@ -12,10 +12,10 @@
   "dependencies": [
     "conversation"
   ],
-  "documentation": "https://github.com/tonymorello/ha-assist-openai",
+  "documentation": "https://github.com/tonymorello/ha-assist-openai-compatible",
   "integration_type": "service",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/tonymorello/ha-assist-openai/issues",
+  "issue_tracker": "https://github.com/tonymorello/ha-assist-openai-compatible/issues",
   "requirements": [
     "openai>=2.45.0",
     "sentence-stream>=0.1.1"

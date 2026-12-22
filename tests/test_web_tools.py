@@ -11,7 +11,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_ALLOW_INTERNAL_URLS,
     CONF_CHAT_MODEL,
     CONF_ENABLE_CALL_API,
@@ -24,8 +24,8 @@ from custom_components.ha_assist_openai.const import (
     CONF_WEB_SEARCH_HEADERS,
     CONF_WEB_SEARCH_URL,
 )
-from custom_components.ha_assist_openai.tools import web
-from custom_components.ha_assist_openai.tools.web import (
+from custom_components.ha_assist_openai_compatible.tools import web
+from custom_components.ha_assist_openai_compatible.tools.web import (
     CallApiTool,
     WebFetchTool,
     WebSearchTool,
@@ -233,7 +233,7 @@ async def test_web_fetch_truncates_after_extraction(
     hass: HomeAssistant, monkeypatch
 ) -> None:
     """The output cap applies to extracted content, never to the raw JSON."""
-    from custom_components.ha_assist_openai.const import WEB_TOOL_MAX_CHARS
+    from custom_components.ha_assist_openai_compatible.const import WEB_TOOL_MAX_CHARS
 
     async def fake_request(hass_, url, *, method="GET", headers=None, json_body=None):
         return 200, json.dumps({"data": {"markdown": "m" * 20000}})

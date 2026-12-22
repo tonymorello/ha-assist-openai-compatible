@@ -16,11 +16,11 @@
       "reauth_confirm": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
-          "base_url": "[%key:component::ha_assist_openai::config::step::user::data::base_url%]"
+          "base_url": "[%key:component::ha_assist_openai_compatible::config::step::user::data::base_url%]"
         },
         "data_description": {
-          "api_key": "[%key:component::ha_assist_openai::config::step::user::data_description::api_key%]",
-          "base_url": "[%key:component::ha_assist_openai::config::step::user::data_description::base_url%]"
+          "api_key": "[%key:component::ha_assist_openai_compatible::config::step::user::data_description::api_key%]",
+          "base_url": "[%key:component::ha_assist_openai_compatible::config::step::user::data_description::base_url%]"
         },
         "description": "Reauthentication required. Please enter your updated API key and confirm the API base URL."
       },
@@ -46,9 +46,9 @@
           "custom_headers": "Custom HTTP headers"
         },
         "data_description": {
-          "api_key": "[%key:component::ha_assist_openai::config::step::user::data_description::api_key%]",
-          "base_url": "[%key:component::ha_assist_openai::config::step::user::data_description::base_url%]",
-          "custom_headers": "[%key:component::ha_assist_openai::config::step::user::data_description::custom_headers%]"
+          "api_key": "[%key:component::ha_assist_openai_compatible::config::step::user::data_description::api_key%]",
+          "base_url": "[%key:component::ha_assist_openai_compatible::config::step::user::data_description::base_url%]",
+          "custom_headers": "[%key:component::ha_assist_openai_compatible::config::step::user::data_description::custom_headers%]"
         },
         "description": "Update the API base URL, API key, or headers for this entry."
       }
@@ -57,7 +57,7 @@
   "config_subentries": {
     "ai_task_data": {
       "abort": {
-        "entry_not_loaded": "[%key:component::ha_assist_openai::config_subentries::conversation::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::abort::entry_not_loaded%]",
         "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
       },
       "entry_type": "AI task",
@@ -70,16 +70,16 @@
           "data": {
             "chat_model": "[%key:common::generic::model%]"
           },
-          "title": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::title%]",
+          "title": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::title%]",
           "data_description": {},
           "sections": {
             "generation": {
-              "name": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::sections::generation::name%]",
-              "description": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::sections::generation::description%]",
+              "name": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::sections::generation::name%]",
+              "description": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::sections::generation::description%]",
               "data": {
-                "max_tokens": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::sections::generation::data::max_tokens%]",
-                "temperature": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::sections::generation::data::temperature%]",
-                "top_p": "[%key:component::ha_assist_openai::config_subentries::conversation::step::additional::sections::generation::data::top_p%]"
+                "max_tokens": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::sections::generation::data::max_tokens%]",
+                "temperature": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::sections::generation::data::temperature%]",
+                "top_p": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::additional::sections::generation::data::top_p%]"
               },
               "data_description": {}
             }
@@ -87,21 +87,21 @@
         },
         "init": {
           "data": {
-            "api_dialect": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::data::api_dialect%]",
+            "api_dialect": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::data::api_dialect%]",
             "chat_model": "[%key:common::generic::model%]",
             "name": "[%key:common::config_flow::data::name%]",
-            "recommended": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::data::recommended%]"
+            "recommended": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::data::recommended%]"
           },
           "data_description": {},
           "sections": {
             "headers": {
-              "name": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::name%]",
-              "description": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::description%]",
+              "name": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::name%]",
+              "description": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::description%]",
               "data": {
-                "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data::custom_headers%]"
+                "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data::custom_headers%]"
               },
               "data_description": {
-                "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+                "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
               }
             }
           }
@@ -109,13 +109,13 @@
         "model": {
           "data": {
             "image_model": "[%key:common::generic::model%]",
-            "reasoning_effort": "[%key:component::ha_assist_openai::config_subentries::conversation::step::model::data::reasoning_effort%]"
+            "reasoning_effort": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::model::data::reasoning_effort%]"
           },
           "data_description": {
             "image_model": "The model used by the AI Task's generate-image action. Leave unset to keep image generation off; the list shows what the endpoint serves.",
-            "reasoning_effort": "[%key:component::ha_assist_openai::config_subentries::conversation::step::model::data_description::reasoning_effort%]"
+            "reasoning_effort": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::model::data_description::reasoning_effort%]"
           },
-          "title": "[%key:component::ha_assist_openai::config_subentries::conversation::step::model::title%]"
+          "title": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::model::title%]"
         }
       }
     },
@@ -297,7 +297,7 @@
     },
     "stt": {
       "abort": {
-        "entry_not_loaded": "[%key:component::ha_assist_openai::config_subentries::conversation::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::abort::entry_not_loaded%]",
         "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
       },
       "entry_type": "Speech-to-text",
@@ -317,7 +317,7 @@
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
             "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
-            "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]",
+            "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]",
             "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass audio-endpoint features such as `style: auto` for speaker-attributed responses. Templates have the Home Assistant template environment (states, now(), template globals)."
           }
         }
@@ -325,7 +325,7 @@
     },
     "tts": {
       "abort": {
-        "entry_not_loaded": "[%key:component::ha_assist_openai::config_subentries::conversation::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::abort::entry_not_loaded%]",
         "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
       },
       "entry_type": "Text-to-speech",
@@ -362,7 +362,7 @@
               "data_description": {
                 "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) \u2014 so one endpoint can tune each speaker differently.",
                 "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint \u2014 the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
-                "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+                "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
               }
             }
           }
@@ -371,7 +371,7 @@
     },
     "ai_task_evaluate": {
       "abort": {
-        "entry_not_loaded": "[%key:component::ha_assist_openai::config_subentries::conversation::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::abort::entry_not_loaded%]",
         "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
       },
       "entry_type": "AI task evaluation",
@@ -391,7 +391,7 @@
           },
           "data_description": {
             "chat_model": "The decision model that answers evaluation questions. Only models the endpoint describes as decision-capable are listed.",
-            "custom_headers": "[%key:component::ha_assist_openai::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
+            "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]"
           }
         }
       }

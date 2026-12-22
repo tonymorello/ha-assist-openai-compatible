@@ -3,11 +3,11 @@
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.ha_assist_openai.const import DOMAIN
+from custom_components.ha_assist_openai_compatible.const import DOMAIN
 
 
 def test_domain_renamed():
-    assert DOMAIN == "ha_assist_openai"
+    assert DOMAIN == "ha_assist_openai_compatible"
 
 
 async def test_config_entry_loads(hass: HomeAssistant) -> None:

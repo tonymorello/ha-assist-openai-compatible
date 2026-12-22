@@ -14,7 +14,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
     CONF_TTS_VOICES,
@@ -26,7 +26,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from .conftest import TEST_BASE_URL
 
-FETCH = "custom_components.ha_assist_openai.tts.async_fetch_voices"
+FETCH = "custom_components.ha_assist_openai_compatible.tts.async_fetch_voices"
 
 
 def _tts_entry(hass: HomeAssistant, *, stored_voices: list[str] | None) -> MockConfigEntry:

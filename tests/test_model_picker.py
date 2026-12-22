@@ -18,21 +18,21 @@ from homeassistant.helpers.selector import SelectSelector
 
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.ha_assist_openai.const import (
+from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_RECOMMENDED,
 )
 
 PROVIDER_MODELS = ["claude-sonnet-4-6", "gpt-4o-mini", "whisper-1"]
-DISCOVERY = "custom_components.ha_assist_openai.config_flow.async_fetch_model_ids"
+DISCOVERY = "custom_components.ha_assist_openai_compatible.config_flow.async_fetch_model_ids"
 # The TTS flow filters for audio-capable models; capability filtering itself
 # is tested in test_model_list.py, so here both discovery names return the
 # same provider list.
 AUDIO_DISCOVERY = (
-    "custom_components.ha_assist_openai.config_flow.async_fetch_audio_model_ids"
+    "custom_components.ha_assist_openai_compatible.config_flow.async_fetch_audio_model_ids"
 )
 TRANSCRIPTION_DISCOVERY = (
-    "custom_components.ha_assist_openai.config_flow.async_fetch_transcription_model_ids"
+    "custom_components.ha_assist_openai_compatible.config_flow.async_fetch_transcription_model_ids"
 )
 
 
