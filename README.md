@@ -210,6 +210,19 @@ through as-is.
 This integration is based on the OpenAI Conversation integration that ships with Home
 Assistant core (Apache-2.0) — the API request/response handling follows its design.
 
+Several features were inspired by projects that explored this territory first:
+
+- [adamjs83/ha-openai-compatible](https://github.com/adamjs83/ha-openai-compatible) —
+  the shape of pointing conversation, AI Task, STT and TTS at any user-configurable
+  OpenAI-compatible base URL.
+- [skye-harris/hass_local_openai_llm](https://github.com/skye-harris/hass_local_openai_llm) —
+  generation knobs, the `stop_talking` control, and Qwen3-class request quirks adopted
+  from its design and pull requests.
+- [danfulton72/ha_llama_ai_task](https://github.com/danfulton72/ha_llama_ai_task) —
+  running AI Tasks against a local llama.cpp endpoint.
+
+With thanks — those projects charted this territory first.
+
 The manifest requires `openai>=2.45.0` rather than an exact pin: Home Assistant
 installs custom-integration requirements against its own package constraints, so an
 exact pin stops the integration loading whenever core bumps `openai`.
