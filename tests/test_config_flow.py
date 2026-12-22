@@ -17,6 +17,7 @@ from custom_components.ha_assist_openai.config_flow import (
 from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
+    CONF_CUSTOM_HEADERS,
     CONF_API_DIALECT,
     CONF_IMAGE_MODEL,
     CONF_MAX_TOOL_CALLS,
