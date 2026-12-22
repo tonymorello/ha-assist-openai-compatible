@@ -1,5 +1,8 @@
 # Assist OpenAI-Compatible for Home Assistant
 
+[![Add this integration via HACS in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tonymorello&repository=ha-assist-openai-compatible&category=integration)
+[![Configure this integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ha_assist_openai_compatible)
+
 Home Assistant's conversation agent, AI Task, speech-to-text and text-to-speech pointed
 at **any OpenAI-shaped endpoint**: LiteLLM, vLLM, llama.cpp, a gateway of your own, or
 OpenAI itself. The integration speaks the **Responses API request shape** — the wire

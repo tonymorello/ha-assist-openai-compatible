@@ -3,7 +3,7 @@
 Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-22 (first public release)
 
 First release of the standalone repository: a layer that speaks the OpenAI Responses API
 **shape** against any compatible endpoint — LiteLLM, vLLM, llama.cpp, your own gateway —
