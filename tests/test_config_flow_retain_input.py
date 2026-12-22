@@ -22,6 +22,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ha_assist_openai.const import (
     CONF_BASE_URL,
+    CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
     DOMAIN,
 )
@@ -155,6 +156,43 @@ async def test_main_reconfigure_removes_cleared_headers(
     # presents that to the UI as reconfigure_successful.
     assert flow["reason"] == "reconfigure_successful"
     assert mock_config_entry.data.get(CONF_CUSTOM_HEADERS) == ""
+
+
+async def test_stt_reconfigure_removes_cleared_headers(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """A profile's cleared headers must not re-persist through their default.
+
+    HA strips cleared optional fields from the submit, so the headers field
+    must carry an empty schema default — a stored-value default re-injects
+    what the user just deleted, and the field can never be cleared. The
+    main-entry flow already behaves this way; profile fields must match.
+    """
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "stt"
+    ][0]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_CUSTOM_HEADERS: "x-a: b"},
+    )
+    await hass.async_block_till_done()
+
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    # The stored headers still prefill the first render.
+    assert _suggested(flow, CONF_CUSTOM_HEADERS) == "x-a: b"
+
+    # HA submits a cleared field as absent — the stored value must not survive.
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {CONF_CHAT_MODEL: "gpt-4o-mini-transcribe-2025-12-15"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_CUSTOM_HEADERS not in subentry.data
 
 
 async def test_evaluate_subentry_init_error_keeps_typed_name(

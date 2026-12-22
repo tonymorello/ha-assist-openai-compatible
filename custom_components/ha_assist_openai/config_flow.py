@@ -233,19 +233,22 @@ def yaml_prefill(stored: Any) -> str:
     return dump_mapping(parse_mapping(stored))
 
 
-def custom_headers_field(options: dict[str, Any]) -> Any:
+def custom_headers_field() -> Any:
     """The custom-headers schema entry for the first panel of any endpoint.
 
     Headers ride on every request this endpoint makes; provider-level
     headers are configured on the entry itself. The profile's values
     override the provider's by name (HTTP names are case-insensitive) and
     an empty value drops an inherited header.
+
+    The default is empty, never the stored value: HA drops cleared
+    optional fields from the submitted input, so a stored-value default
+    would resurrect whatever the user just deleted and the field could
+    never be cleared. Prefill comes from add_suggested_values_to_schema,
+    which carries the stored text without blocking the clear.
     """
     return {
-        vol.Optional(
-            CONF_CUSTOM_HEADERS,
-            default=yaml_prefill(options.get(CONF_CUSTOM_HEADERS, "")),
-        ): TemplateSelector()
+        vol.Optional(CONF_CUSTOM_HEADERS, default=""): TemplateSelector()
     }
 
 
@@ -688,7 +691,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         # profile's overrides. The field hides in a group until the profile
         # actually sets any.
         step_schema[vol.Optional(SECTION_HEADERS)] = _section_box(
-            custom_headers_field(options), options, fresh=False
+            custom_headers_field(), options, fresh=False
         )
 
         errors: dict[str, str] = {}
@@ -1286,7 +1289,7 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
             }
         )
         # Headers ride on every transcription request this endpoint makes.
-        step_schema.update(custom_headers_field(options))
+        step_schema.update(custom_headers_field())
 
         # Custom request parameters: same contract as the conversation and
         # TTS profiles — a YAML mapping merged into the transcription body
@@ -1381,7 +1384,7 @@ class OpenAISubentryEvaluateFlowHandler(ConfigSubentryFlow):
             await async_fetch_decision_model_ids(self._get_entry().runtime_data)
         )
         # Headers ride on every evaluation request this endpoint makes.
-        step_schema.update(custom_headers_field(options))
+        step_schema.update(custom_headers_field())
 
         if user_input is not None:
             # Merge first so a rejected submit re-renders with the entered
@@ -1508,7 +1511,7 @@ class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
                     CONF_TTS_WORD_SUBSTITUTIONS,
                     default="",
                 ): TemplateSelector(),
-                **custom_headers_field(options),
+                **custom_headers_field(),
             },
             options,
             fresh=False,
