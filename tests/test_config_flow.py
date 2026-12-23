@@ -1023,3 +1023,117 @@ async def test_tts_reconfigure_clears_request_parameters(
 
     assert result["type"] is FlowResultType.ABORT
     assert CONF_REQUEST_PARAMETERS not in subentry.data
+
+
+async def test_stt_reconfigure_clears_prompt(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Clearing the STT instructions really removes them.
+
+    HA submits an empty optional field as absent and the flow saves merged
+    options — without the explicit removal a cleared prompt re-persists
+    itself (same class as the other cleared-field fixes, 2026-12-23).
+    """
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "stt"
+    ][0]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**RECOMMENDED_STT_OPTIONS, CONF_PROMPT: "Remember the pirate ships."},
+    )
+    await hass.async_block_till_done()
+    assert subentry.data[CONF_PROMPT] == "Remember the pirate ships."
+
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {CONF_CHAT_MODEL: "whisper-1"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert CONF_PROMPT not in subentry.data
+
+    # A cleared prompt must also render EMPTY: prefilling the built-in
+    # default made the clear look like it had never happened (2026-12-23).
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    prompt_marker = next(
+        m
+        for m in flow["data_schema"].schema
+        if str(getattr(m, "schema", m)) == CONF_PROMPT
+    )
+    assert (prompt_marker.description or {}).get("suggested_value") == ""
+
+
+async def test_stt_reconfigure_flattens_advanced_section(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Headers and request parameters arrive nested under the section key
+    and are stored as flat options — the section exists only on screen.
+    """
+    subentry = [
+        s for s in mock_config_entry.subentries.values() if s.subentry_type == "stt"
+    ][0]
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {
+            CONF_CHAT_MODEL: "whisper-1",
+            "advanced": {CONF_REQUEST_PARAMETERS: "text_mode: annotated"},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert subentry.data[CONF_REQUEST_PARAMETERS] == "text_mode: annotated"
+    assert "advanced" not in subentry.data
+
+
+async def test_conversation_reconfigure_clears_prompt(
+    hass: HomeAssistant, mock_config_entry, mock_init_component
+) -> None:
+    """Clearing the persona instructions removes the stored prompt.
+
+    Same submit shape as _reconfigure_dialect, but the prompt key is absent
+    the way HA submits a cleared field.
+    """
+    subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_PROMPT: "You talk like a pirate."},
+    )
+    await hass.async_block_till_done()
+    assert subentry.data[CONF_PROMPT] == "You talk like a pirate."
+
+    flow = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {
+            CONF_RECOMMENDED: False,
+            CONF_CHAT_MODEL: "gpt-5",
+            CONF_LLM_HASS_API: ["assist"],
+        },
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "additional"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "tools"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "model"
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], {CONF_REASONING_EFFORT: "low"}
+    )
+    assert flow["type"] is FlowResultType.ABORT
+    await hass.async_block_till_done()
+    assert CONF_PROMPT not in subentry.data

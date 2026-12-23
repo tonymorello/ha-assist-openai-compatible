@@ -92,7 +92,7 @@ async def _process(entity: OpenAISTTEntity) -> stt.SpeechResult:
 async def test_side_channel_fields_land_on_the_entity(
     hass: HomeAssistant,
 ) -> None:
-    """The merged speaker fields are stored for state_attr consumers."""
+    """Endpoint fields appear at attribute root, under the endpoint's names."""
     entity = _stt_entity(
         hass,
         Transcription(
@@ -106,6 +106,7 @@ async def test_side_channel_fields_land_on_the_entity(
     assert result.result is stt.SpeechResultState.SUCCESS
     assert entity.extra_state_attributes == {
         "text": " Turn on the island. ",
+        "model": "whisper-medium-en",
         "speaker": "tony",
         "confidence": 0.609,
     }
@@ -114,18 +115,70 @@ async def test_side_channel_fields_land_on_the_entity(
 async def test_plain_endpoint_keeps_text_and_null_speaker(
     hass: HomeAssistant,
 ) -> None:
-    """A stock OpenAI endpoint has no side-channel: text only, speaker null."""
+    """A stock OpenAI endpoint has no side-channel: its attributes are its
+    payload only. Consumers of a field the endpoint never emitted read None."""
     entity = _stt_entity(
         hass,
         Transcription(text="hello", model="gpt-4o-transcribe"),
     )
     result = await _process(entity)
     assert result.result is stt.SpeechResultState.SUCCESS
-    assert entity.extra_state_attributes == {
-        "text": "hello",
-        "speaker": None,
-        "confidence": None,
-    }
+    attrs = entity.extra_state_attributes
+    assert attrs == {"text": "hello", "model": "gpt-4o-transcribe"}
+    assert "speaker" not in attrs and "confidence" not in attrs
+
+
+async def test_arbitrary_endpoint_fields_are_published_verbatim(
+    hass: HomeAssistant,
+) -> None:
+    """No field names are hardcoded in the adapter: an endpoint emitting its
+    own custom fields gets them on ``response`` untouched, whatever they are."""
+    segments = [
+        {"speaker": "Unknown", "text": "Oh."},
+        {"speaker": "Tony", "text": "Play lullaby music for Navea."},
+    ]
+    entity = _stt_entity(
+        hass,
+        Transcription(
+            text="[Unknown] Oh.\n[Tony] Play lullaby music for Navea.",
+            model="voicepipe-cohere",
+            speaker="tony",
+            confidence=0.543,
+            segments=segments,
+            emotion="neutral",
+            words=[{"word": "Play", "start": 0.0}],
+        ),
+    )
+    result = await _process(entity)
+    assert result.result is stt.SpeechResultState.SUCCESS
+    attrs = entity.extra_state_attributes
+    assert attrs["segments"] == segments
+    assert attrs["emotion"] == "neutral"
+    assert attrs["words"] == [{"word": "Play", "start": 0.0}]
+    assert attrs["speaker"] == "tony"
+    assert attrs["confidence"] == 0.543
+
+
+async def test_reserved_attribute_names_are_dropped(
+    hass: HomeAssistant,
+) -> None:
+    """An endpoint field named after Home Assistant's own entity API is
+    dropped (with a debug log) instead of shadowing the entity."""
+    entity = _stt_entity(
+        hass,
+        Transcription(
+            text="hello",
+            model="voicepipe",
+            friendly_name="Endpoint Wins",
+            icon="mdi:robot",
+        ),
+    )
+    result = await _process(entity)
+    assert result.result is stt.SpeechResultState.SUCCESS
+    attrs = entity.extra_state_attributes
+    assert attrs["text"] == "hello"
+    assert "friendly_name" not in attrs
+    assert "icon" not in attrs
 
 
 async def test_state_is_written_after_processing(
@@ -153,6 +206,7 @@ async def test_state_is_written_after_processing(
     assert len(writes) == 1, "entity must re-write state after processing"
     assert writes[0] == {
         "text": " Can you recognize the sound of my voice? ",
+        "model": "whisper-medium-en",
         "speaker": "tony",
         "confidence": 0.708,
     }
@@ -192,18 +246,19 @@ async def test_request_parameters_reach_transcription_body(
     hass: HomeAssistant,
 ) -> None:
     """The profile's YAML request parameters ride the transcription body via
-    extra_body — e.g. `style: auto` selects the audio endpoint's scored
-    attribution view (feature 2026-12-21, mirroring the TTS profile)."""
+    extra_body — e.g. `text_mode: annotated` selects the audio endpoint's
+    speaker-attributed view (feature 2026-12-21, mirroring the TTS profile;
+    vocabulary renamed from `style` on 2026-12-23)."""
     entity = _stt_entity(
         hass,
         Transcription(text="hello", model="voicepipe"),
-        subentry_data={CONF_REQUEST_PARAMETERS: "style: auto"},
+        subentry_data={CONF_REQUEST_PARAMETERS: "text_mode: annotated"},
     )
     await _process(entity)
     body = entity.entry.runtime_data.audio.transcriptions.create.call_args.kwargs[
         "extra_body"
     ]
-    assert body == {"style": "auto"}
+    assert body == {"text_mode": "annotated"}
 
 
 async def test_no_parameters_sends_no_extra_body(

@@ -89,7 +89,6 @@ from .const import (
     DEFAULT_MAX_TOOL_CALLS,
     DEFAULT_REASONING_EFFORT,
     DEFAULT_STT_NAME,
-    DEFAULT_STT_PROMPT,
     DEFAULT_TTS_NAME,
     DEFAULT_TTS_NORMALIZE_TEXT,
     DEFAULT_TTS_STREAM_AUDIO,
@@ -723,6 +722,12 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             # multi-selects); the previously stored list must go with it.
             if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
                 options.pop(CONF_LLM_HASS_API)
+            # HA drops empty optional inputs from user_input, so clearing the
+            # persona would otherwise leave the previously stored instructions
+            # in place. "Unset stores nothing": remove from options too
+            # (options is already merged above).
+            if not user_input.get(CONF_PROMPT):
+                options.pop(CONF_PROMPT, None)
             process_custom_headers(user_input, options, errors)
 
             if not errors:
@@ -1278,7 +1283,14 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
                 vol.Optional(
                     CONF_PROMPT,
                     description={
-                        "suggested_value": options.get(CONF_PROMPT, DEFAULT_STT_PROMPT)
+                        # Show only what the profile actually stores. The
+                        # built-in default is applied at request time and
+                        # must not prefill the field: pre-suggesting it made
+                        # a cleared prompt look un-saved (the field re-showed
+                        # default text on reopen, 2026-12-23), and it is how
+                        # the default ended up stored on profiles nobody
+                        # asked to customize.
+                        "suggested_value": options.get(CONF_PROMPT, "")
                     },
                 ): TextSelector(
                     TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
@@ -1288,17 +1300,27 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
                 ): model_field(stt_model_ids),
             }
         )
-        # Headers ride on every transcription request this endpoint makes.
-        step_schema.update(custom_headers_field())
-
-        # Custom request parameters: same contract as the conversation and
-        # TTS profiles — a YAML mapping merged into the transcription body
-        # via extra_body (e.g. `style: auto` for attribution-aware audio
-        # endpoints). String values are Jinja templates rendered per request.
-        # Off stores nothing.
-        step_schema[vol.Optional(CONF_REQUEST_PARAMETERS, default="")] = TemplateSelector()
+        # Custom request parameters and HTTP headers ride on every
+        # transcription request this endpoint makes. They share the endpoint-
+        # tuning box the TTS profile uses: off the screen until a profile
+        # actually carries them, open when one is being created fresh or
+        # already has values.
+        step_schema[vol.Optional(SECTION_ADVANCED)] = _section_box(
+            {
+                **custom_headers_field(),
+                # Same contract as the conversation and TTS profiles — a YAML
+                # mapping merged into the transcription body via extra_body
+                # (e.g. `text_mode: annotated` for speaker-attributed audio
+                # endpoints). String values are Jinja templates rendered per
+                # request. Off stores nothing.
+                vol.Optional(CONF_REQUEST_PARAMETERS, default=""): TemplateSelector(),
+            },
+            options,
+            fresh=self._is_new,
+        )
 
         if user_input is not None:
+            user_input = _flatten_section_input(user_input)
             if CONF_REQUEST_PARAMETERS in user_input:
                 if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
                     errors[CONF_REQUEST_PARAMETERS] = error
@@ -1308,6 +1330,12 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
             if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
                 user_input.pop(CONF_REQUEST_PARAMETERS, None)
                 options.pop(CONF_REQUEST_PARAMETERS, None)
+            # HA drops empty optional inputs from user_input, so clearing the
+            # prompt would otherwise leave the previously stored value in
+            # place. "Unset stores nothing": remove from user_input AND options.
+            if not user_input.get(CONF_PROMPT):
+                user_input.pop(CONF_PROMPT, None)
+                options.pop(CONF_PROMPT, None)
             options.update(user_input)
             process_custom_headers(user_input, options, errors)
             if not errors:
@@ -1325,7 +1353,7 @@ class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), options
+                vol.Schema(step_schema), _section_suggestions(step_schema, options)
             ),
             errors=errors,
         )
