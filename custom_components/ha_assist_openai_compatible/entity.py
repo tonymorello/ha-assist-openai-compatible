@@ -71,6 +71,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util import slugify
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     DEFAULT_REASONING_EFFORT,
@@ -91,7 +92,6 @@ from .const import (
     CONF_MAX_TOOL_CALLS,
     DEFAULT_MAX_TOOL_CALLS,
     CONF_PASS_SESSION_ID,
-    CONF_PASS_USER_ID,
     CONF_REASONING_EFFORT,
     CONF_REASONING_ONLY_FIRST,
     CONF_REQUEST_PARAMETERS,
@@ -105,8 +105,7 @@ from .const import (
     DOMAIN,
     LOGGER,
     RECOMMENDED_MAX_TOKENS,
-    RECOMMENDED_TEMPERATURE,
-    RECOMMENDED_TOP_P,
+    expose_session_enabled,
 )
 from .tools import FollowUpTool, StopTalkingTool
 from .tools.web import build_web_tools
@@ -116,6 +115,12 @@ from .yaml_util import parse_mapping
 if TYPE_CHECKING:
     from . import OpenAIConfigEntry
 
+
+# assist_pipeline's live-run registry is keyed by the core component's DOMAIN.
+# Referenced by key rather than import: pulling that component in at module
+# level drags supervisor plumbing into every import of this integration, and
+# the registry is runtime internals, not API -- the lookup fails open.
+_PIPELINE_REGISTRY_KEY: HassKey[Any] = HassKey("assist_pipeline")
 
 # Max number of back and forth with the LLM to generate a response
 MAX_TOOL_ITERATIONS = DEFAULT_MAX_TOOL_CALLS
@@ -823,6 +828,10 @@ class OpenAIBaseLLMEntity(Entity):
         self.subentry = subentry
         # Set per request in _async_handle_chat_log; used by header rendering.
         self._current_conversation_id: str | None = None
+        # Session/pipeline objects for this request's templates; None unless
+        # the profile enables session exposure.
+        self._current_session: dict[str, Any] | None = None
+        self._current_pipeline: dict[str, Any] | None = None
         # Voice follow-up signal for the current turn: None (no opinion),
         # True (follow_up tool called), False (stop_talking called). Read by
         # conversation.py after the chat-log loop finishes.
@@ -835,37 +844,97 @@ class OpenAIBaseLLMEntity(Entity):
             entry_type=dr.DeviceEntryType.SERVICE,
         )
 
-    async def _resolve_authenticated_username(
-        self,
-        options: dict[str, Any],
-        user_input: conversation.ConversationInput | None,
-    ) -> str | None:
-        """The display name of the authenticated user behind a request.
+    async def _session_context(
+        self, user_input: conversation.ConversationInput | None
+    ) -> dict[str, Any]:
+        """The session behind this request, for the profile's templates.
 
-        Returns None when the toggle is off or the request has no user --
-        voice satellites act for no user, so their turns stay anonymous.
+        Identity as the caller handed it over: conversation, user, device,
+        satellite. The display name is resolved only when an authenticated
+        user is present — voice satellites act for no user, so their
+        sessions stay anonymous.
         """
-        if (
-            not options.get(CONF_PASS_USER_ID)
-            or user_input is None
-            or not user_input.context.user_id
+        session: dict[str, Any] = {
+            "id": user_input.conversation_id or self._current_conversation_id
+            if user_input
+            else self._current_conversation_id,
+            "user_id": user_input.context.user_id if user_input else None,
+            "user_name": None,
+            "device_id": user_input.device_id if user_input else None,
+            "satellite_id": user_input.satellite_id if user_input else None,
+            "language": user_input.language if user_input else None,
+            "agent_id": user_input.agent_id if user_input else None,
+        }
+        if session["user_id"] and (
+            who := await self.hass.auth.async_get_user(session["user_id"])
         ):
+            session["user_name"] = who.name
+        return session
+
+    def _pipeline_context(
+        self, user_input: conversation.ConversationInput | None
+    ) -> dict[str, Any] | None:
+        """The live pipeline run driving this request, serialized verbatim.
+
+        Core hands the conversation only ``ConversationInput``; the run's
+        own trail — which STT engine served, audio metadata, VAD timing —
+        lives in assist_pipeline's runtime registry. We find this run by the
+        conversation id its ``run-start`` event carries and pass the events
+        through untouched, so templates extract whatever they want.
+
+        None when no pipeline drives the request (typed chat) or when core
+        internals have moved: the registry is runtime plumbing, not API, and
+        context must never break a request.
+        """
+        conversation_id = (
+            user_input.conversation_id or self._current_conversation_id
+            if user_input
+            else self._current_conversation_id
+        )
+        if not conversation_id:
             return None
-        if who := await self.hass.auth.async_get_user(user_input.context.user_id):
-            return who.name
+        try:
+            pipeline_data = self.hass.data[_PIPELINE_REGISTRY_KEY]
+            runs_by_pipeline = pipeline_data.pipeline_runs._pipeline_runs
+        except (KeyError, AttributeError):
+            return None
+        for runs in runs_by_pipeline.values():
+            for run in list(runs.values()):
+                try:
+                    debug = pipeline_data.pipeline_debug[run.pipeline.id][run.id]
+                except KeyError:
+                    continue
+                if any(
+                    event.type == "run-start"
+                    and isinstance(event.data, dict)
+                    and event.data.get("conversation_id") == conversation_id
+                    for event in debug.events
+                ):
+                    return {
+                        "run_id": run.id,
+                        "pipeline": {"id": run.pipeline.id, "name": run.pipeline.name},
+                        "language": run.language,
+                        "events": [
+                            {
+                                "type": event.type,
+                                "data": event.data,
+                                "timestamp": event.timestamp,
+                            }
+                            for event in debug.events
+                        ],
+                    }
         return None
 
-    def _tag_user_turn(self, messages: ResponseInputParam, username: str | None) -> None:
-        """Stamp the final user turn with the speaker's name, if known.
+    def _request_template_variables(self) -> Mapping[str, Any] | None:
+        """Request-scoped names for request-parameter templates, or None.
 
-        Mirrors extended_openai_conversation's Attach Username: identity
-        rides on the message itself, so multi-user conversations stay
-        attributable turn by turn. With no user there is no tag at all --
-        the message is sent exactly as written.
+        With session exposure on, ``session`` and ``pipeline`` are the same
+        objects the context-injection template sees, so identity can be
+        authored onto the wire (metadata and beyond) instead of toggles.
         """
-        if username is None or not messages or messages[-1].get("role") != "user":
-            return
-        messages[-1] = cast(ResponseInputItemParam, {**messages[-1], "name": username})
+        if self._current_session is None:
+            return None
+        return {"session": self._current_session, "pipeline": self._current_pipeline}
 
     async def _maybe_inject_context(
         self,
@@ -878,10 +947,12 @@ class OpenAIBaseLLMEntity(Entity):
         Only live request turns are injected -- the last item must be a user
         message, so the middle of a tool loop is never disturbed. The
         template renders with the requesting device's registry objects
-        (``device``, ``area``, ``floor``), ``now()``, and — when the
-        pass-user-id toggle is on and the request has an authenticated
-        user — ``username`` (that user's name, else None); a broken
-        template raises instead of silently dropping the context.
+        (``device``, ``area``, ``floor``) and ``now()``; when session
+        exposure is on, also ``session`` (conversation id, user id and
+        display name, device, satellite) and ``pipeline`` (the live run's
+        event trail, None when no pipeline drives the request). Without
+        exposure those two names are simply None. A broken template raises
+        instead of silently dropping the context.
         """
         role = options.get(CONF_CONTENT_INJECTION_METHOD, "off")
         if role == "off" or not messages or messages[-1].get("role") != "user":
@@ -898,14 +969,22 @@ class OpenAIBaseLLMEntity(Entity):
                     if area and area.floor_id:
                         floor = fr.async_get(self.hass).async_get_floor(area.floor_id)
 
-        username = await self._resolve_authenticated_username(options, user_input)
-
         template_str = options.get(
             CONF_CONTEXT_INJECTION_TEMPLATE, DEFAULT_CONTEXT_INJECTION_TEMPLATE
         )
         try:
             rendered = template.Template(template_str, self.hass).async_render(
-                {"device": device, "area": area, "floor": floor, "username": username},
+                {
+                    "device": device,
+                    "area": area,
+                    "floor": floor,
+                    # Session and pipeline objects prepared for this request
+                    # (None unless the profile exposes them). Templates compose
+                    # turns from these; a removed toggle's old ``username``
+                    # name simply reads as false, so older templates degrade.
+                    "session": self._current_session,
+                    "pipeline": self._current_pipeline,
+                },
                 parse_result=False,
             )
         except Exception as err:
@@ -965,7 +1044,8 @@ class OpenAIBaseLLMEntity(Entity):
         ``variables`` exposes request-scoped names to string templates; each
         caller documents its own contract. For TTS profiles the caller passes
         ``voice`` and ``speed``, so one endpoint can tune per speaker without
-        duplicating the entry.
+        duplicating the entry; for conversation profiles the caller passes
+        ``session`` and ``pipeline`` when session exposure is on.
         """
         return {
             key: self._render_param_value(key, value, variables)
@@ -1011,6 +1091,16 @@ class OpenAIBaseLLMEntity(Entity):
             else options.get(CONF_MAX_TOOL_CALLS, MAX_TOOL_ITERATIONS)
         )
         self._current_conversation_id = chat_log.conversation_id
+        # Session and pipeline context for this request's templates. Built
+        # once: the injection template and the request-parameter templates
+        # must see the same objects.
+        expose_session = expose_session_enabled(options)
+        self._current_session = (
+            await self._session_context(user_input) if expose_session else None
+        )
+        self._current_pipeline = (
+            self._pipeline_context(user_input) if expose_session else None
+        )
 
         messages = _convert_content_to_param(chat_log.content)
         # History trim (per-profile): keep at most N previous rounds so small
@@ -1020,9 +1110,6 @@ class OpenAIBaseLLMEntity(Entity):
             messages = _trim_history_rounds(
                 messages, int(options[CONF_MAX_HISTORY_ROUNDS])
             )
-        self._tag_user_turn(
-            messages, await self._resolve_authenticated_username(options, user_input)
-        )
         messages = await self._maybe_inject_context(messages, options, user_input)
 
         model = options.get(CONF_CHAT_MODEL, "")
@@ -1065,23 +1152,26 @@ class OpenAIBaseLLMEntity(Entity):
             not model_args["model"].startswith("gpt-5")
             or model_args.get("reasoning", {}).get("effort") == "none"
         ):
-            # Only send sampling values the user changed. The defaults equal the
-            # API defaults, and reasoning models reject these parameters; behind a
-            # gateway alias (e.g. LiteLLM "openai-mid") the model name cannot tell
-            # us whether the model is one.
-            top_p = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
-            if top_p != RECOMMENDED_TOP_P:
-                model_args["top_p"] = top_p
-            temperature = options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE)
-            if temperature != RECOMMENDED_TEMPERATURE:
-                model_args["temperature"] = temperature
+            # Only send sampling values the profile stored. A profile on
+            # server defaults stores nothing and the endpoint's own defaults
+            # answer; an explicit profile sends exactly what it typed, even
+            # a value that happens to equal an API default — the choice is
+            # the point. Reasoning models reject these parameters, and behind
+            # a gateway alias the model name cannot tell us whether a model
+            # is one, so the profile owns that decision.
+            if options.get(CONF_TOP_P) is not None:
+                model_args["top_p"] = options[CONF_TOP_P]
+            if options.get(CONF_TEMPERATURE) is not None:
+                model_args["temperature"] = options[CONF_TEMPERATURE]
 
         # Custom request parameters (per-profile): rendered values merged into
         # the body via extra_body. Unset feature stores nothing and adds no key.
         # ``metadata`` is a real Responses kwarg, so it is promoted to the top
         # level (and merged with the session id below) rather than sent in the
         # body where the SDK would ignore it.
-        if params := self._render_request_parameters(options):
+        if params := self._render_request_parameters(
+            options, self._request_template_variables()
+        ):
             user_metadata = params.pop("metadata", None)
             if isinstance(user_metadata, dict):
                 model_args["metadata"] = {**model_args.get("metadata", {}), **user_metadata}  # type: ignore[typeddict-item]
@@ -1090,21 +1180,12 @@ class OpenAIBaseLLMEntity(Entity):
 
         # Session id (per-profile toggle): expose the HA conversation id as
         # metadata.session_id, unless the user already set that key explicitly.
+        # The former metadata.user_id companion is gone: with session exposure
+        # on, identity is authored in the request-parameters template instead
+        # ({{ session.user_id }}), so the wire carries exactly what is asked.
         if options.get(CONF_PASS_SESSION_ID) and chat_log.conversation_id:
             metadata = model_args.setdefault("metadata", {})  # type: ignore[typeddict-item]
             metadata.setdefault("session_id", chat_log.conversation_id)
-
-        # User id (per-profile toggle): expose the authenticated user behind
-        # this request as metadata.user_id, unless one was set explicitly via
-        # custom parameters. Voice-satellite runs carry no user (the core
-        # starts them with context=None), so nothing is sent for those.
-        if (
-            options.get(CONF_PASS_USER_ID)
-            and user_input is not None
-            and user_input.context.user_id
-        ):
-            metadata = model_args.setdefault("metadata", {})  # type: ignore[typeddict-item]
-            metadata.setdefault("user_id", user_input.context.user_id)
 
         tools: list[ToolParam] = []
         if chat_log.llm_api:

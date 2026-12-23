@@ -11,9 +11,6 @@ from .conftest import TEST_BASE_URL
 from . import field_marker
 
 from homeassistant import config_entries
-from custom_components.ha_assist_openai_compatible.config_flow import (
-    RECOMMENDED_CONVERSATION_OPTIONS,
-)
 from custom_components.ha_assist_openai_compatible.const import (
     CONF_BASE_URL,
     CONF_CHAT_MODEL,
@@ -23,7 +20,6 @@ from custom_components.ha_assist_openai_compatible.const import (
     CONF_MAX_TOOL_CALLS,
     CONF_MAX_TOKENS,
     CONF_REASONING_EFFORT,
-    CONF_RECOMMENDED,
     CONF_REQUEST_PARAMETERS,
     CONF_TEMPERATURE,
     CONF_TOP_P,
@@ -39,8 +35,13 @@ from custom_components.ha_assist_openai_compatible.const import (
     DEFAULT_TTS_NAME,
     DOMAIN,
     RECOMMENDED_AI_TASK_OPTIONS,
+    RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
+    REASONING_EFFORT_OPTIONS,
+    UI_USE_SERVER_DEFAULTS,
+    _LEGACY_PASS_USER_ID,
+    _LEGACY_RECOMMENDED,
 )
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
@@ -148,7 +149,11 @@ async def test_creating_conversation_subentry(
     mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test creating a conversation subentry."""
+    """Test creating a conversation subentry.
+
+    The recommended shortcut is gone: the wizard always walks all four
+    screens, and the final save drops the retired keys.
+    """
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.subentries.async_init(
@@ -160,23 +165,37 @@ async def test_creating_conversation_subentry(
     assert result["step_id"] == "init"
     assert not result["errors"]
 
-    result2 = await hass.config_entries.subentries.async_configure(
+    # First screen: name and persona. The tool surface (llm_hass_api) and
+    # the output cap ride later screens.
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {"name": "My Custom Agent", **RECOMMENDED_CONVERSATION_OPTIONS},
+        {"name": "My Custom Agent", CONF_PROMPT: "You are a test agent."},
     )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "turn_settings"
+
+    # Turn settings untouched: server defaults, no injection.
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "tools_settings"
+
+    # Tools screen: the Home Assistant tool surface.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_LLM_HASS_API: ["assist"]}
+    )
+    assert result["step_id"] == "reasoning_settings"
+
+    # Reasoning screen untouched.
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     await hass.async_block_till_done()
 
-    assert result2["type"] is FlowResultType.CREATE_ENTRY
-    assert result2["title"] == "My Custom Agent"
-
-    processed_options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
-    processed_options[CONF_PROMPT] = processed_options[CONF_PROMPT].strip()
-    # The init step now asks for the model, so the created subentry records
-    # one explicitly (the empty default from discovery) instead of falling back
-    # to the default at request time.
-    processed_options[CONF_CHAT_MODEL] = ""
-
-    assert result2["data"] == processed_options
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "My Custom Agent"
+    assert result["data"][CONF_LLM_HASS_API] == ["assist"]
+    assert result["data"][CONF_PROMPT] == "You are a test agent."
+    assert result["data"][CONF_CHAT_MODEL] == ""
+    assert result["data"][CONF_MAX_TOKENS] == RECOMMENDED_MAX_TOKENS
+    assert _LEGACY_RECOMMENDED not in result["data"]
+    assert _LEGACY_PASS_USER_ID not in result["data"]
 
 
 async def test_creating_conversation_subentry_not_loaded(
@@ -200,25 +219,41 @@ async def test_creating_conversation_subentry_not_loaded(
     assert result["reason"] == "entry_not_loaded"
 
 
-async def test_subentry_recommended(
+async def test_subentry_wizard_always_walks_and_clears_legacy_keys(
     hass: HomeAssistant, mock_config_entry, mock_init_component
 ) -> None:
-    """Test the subentry flow with recommended settings."""
+    """The recommended shortcut is gone; the wizard always walks.
+
+    Retired keys leave storage on the final save whatever the submitted
+    form carries: the cleanup pops run unconditionally on the last step.
+    """
     subentry = next(iter(mock_config_entry.subentries.values()))
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, _LEGACY_RECOMMENDED: True, _LEGACY_PASS_USER_ID: True},
+    )
+    await hass.async_block_till_done()
     subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    options = await hass.config_entries.subentries.async_configure(
+    flow = await hass.config_entries.subentries.async_configure(
         subentry_flow["flow_id"],
-        {
-            "prompt": "Speak like a pirate",
-            "recommended": True,
-        },
+        {CONF_PROMPT: "Speak like a pirate"},
     )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "turn_settings"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["step_id"] == "tools_settings"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["step_id"] == "reasoning_settings"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     await hass.async_block_till_done()
-    assert options["type"] is FlowResultType.ABORT
-    assert options["reason"] == "reconfigure_successful"
-    assert subentry.data["prompt"] == "Speak like a pirate"
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == "reconfigure_successful"
+    assert subentry.data[CONF_PROMPT] == "Speak like a pirate"
+    assert _LEGACY_RECOMMENDED not in subentry.data
+    assert _LEGACY_PASS_USER_ID not in subentry.data
 
 
 @pytest.mark.parametrize(
@@ -289,7 +324,10 @@ async def test_creating_ai_task_subentry(
     mock_config_entry: MockConfigEntry,
     mock_init_component,
 ) -> None:
-    """Test creating an AI task subentry."""
+    """Test creating an AI task subentry.
+
+    The wizard always walks: init -> turn settings -> reasoning settings.
+    """
     old_subentries = set(mock_config_entry.subentries)
     # Original conversation + ai_task + stt + tts
     assert len(mock_config_entry.subentries) == 4
@@ -303,20 +341,24 @@ async def test_creating_ai_task_subentry(
     assert result.get("step_id") == "init"
     assert not result.get("errors")
 
-    result2 = await hass.config_entries.subentries.async_configure(
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {
-            "name": "Custom AI Task",
-            CONF_RECOMMENDED: True,
-        },
+        {"name": "Custom AI Task"},
     )
+    assert result.get("type") is FlowResultType.FORM
+    assert result.get("step_id") == "turn_settings"
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result.get("step_id") == "reasoning_settings"
+
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     await hass.async_block_till_done()
 
-    assert result2.get("type") is FlowResultType.CREATE_ENTRY
-    assert result2.get("title") == "Custom AI Task"
-    assert result2.get("data") == {
-        CONF_RECOMMENDED: True,
+    assert result.get("type") is FlowResultType.CREATE_ENTRY
+    assert result.get("title") == "Custom AI Task"
+    assert result.get("data") == {
         CONF_CHAT_MODEL: "",
+        CONF_MAX_TOKENS: RECOMMENDED_MAX_TOKENS,
     }
 
     assert (
@@ -358,33 +400,34 @@ async def test_creating_ai_task_subentry_additional(
     assert result.get("type") is FlowResultType.FORM
     assert result.get("step_id") == "init"
 
-    # Go to additional settings
+    # First screen: name, model and the output cap ride together.
     result2 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
             "name": "Advanced AI Task",
-            CONF_RECOMMENDED: False,
             CONF_CHAT_MODEL: "gpt-4o",
+            CONF_MAX_TOKENS: 200,
         },
     )
 
     assert result2.get("type") is FlowResultType.FORM
-    assert result2.get("step_id") == "additional"
+    assert result2.get("step_id") == "turn_settings"
 
-    # Configure additional settings
+    # Turn settings: the checkbox is unticked so the typed sampling values
+    # store verbatim, even ones equal to the API defaults.
     result3 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
-            CONF_MAX_TOKENS: 200,
+            UI_USE_SERVER_DEFAULTS: False,
             CONF_TEMPERATURE: 0.5,
             CONF_TOP_P: 0.9,
         },
     )
 
     assert result3.get("type") is FlowResultType.FORM
-    assert result3.get("step_id") == "model"
+    assert result3.get("step_id") == "reasoning_settings"
 
-    # Configure model settings
+    # Reasoning settings.
     result4 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
@@ -395,7 +438,6 @@ async def test_creating_ai_task_subentry_additional(
     assert result4.get("type") is FlowResultType.CREATE_ENTRY
     assert result4.get("title") == "Advanced AI Task"
     assert result4.get("data") == {
-        CONF_RECOMMENDED: False,
         CONF_CHAT_MODEL: "gpt-4o",
         CONF_MAX_TOKENS: 200,
         CONF_TEMPERATURE: 0.5,
@@ -841,10 +883,21 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
         )
 
     assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
+
+    # The API surface now lives on the Tools screen (it is the tool list).
+    # Walk there on defaults; every box renders, collapsed or not.
+    while (
+        subentry_flow["type"] is FlowResultType.FORM
+        and subentry_flow["step_id"] != "tools_settings"
+    ):
+        subentry_flow = await hass.config_entries.subentries.async_configure(
+            subentry_flow["flow_id"], {}
+        )
+        await hass.async_block_till_done()
+    assert subentry_flow["type"] is FlowResultType.FORM
 
     # Only valid LLM APIs should be suggested and shown as options. The field
-    # lives inside the persona section now — look through the grouping.
+    # lives at the top of the tools step — look through any grouping anyway.
     schema = subentry_flow["data_schema"].schema
     key = field_marker(schema, CONF_LLM_HASS_API)
     assert key is not None
@@ -869,32 +922,22 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
 async def _reconfigure_cap(
     hass: HomeAssistant, mock_config_entry, subentry, cap: float | None
 ) -> None:
-    """Drive the reconfigure flow through the additional step with a cap."""
+    """Drive the reconfigure wizard through the tools step with a cap."""
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gpt-5",
-            CONF_PROMPT: "Hello",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "additional"
-    flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {}
-    )
-    assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    for expected_step in ("turn_settings", "tools_settings"):
+        flow = await hass.config_entries.subentries.async_configure(
+            flow["flow_id"], {}
+        )
+        assert flow["type"] is FlowResultType.FORM
+        assert flow["step_id"] == expected_step
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
         {} if cap is None else {CONF_MAX_TOOL_CALLS: cap},
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
         {CONF_REASONING_EFFORT: "low"},
@@ -936,26 +979,20 @@ async def _reconfigure_dialect(
     )
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gpt-5",
-            CONF_PROMPT: "Hello",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_API_DIALECT: dialect,
-        },
+        {CONF_API_DIALECT: dialect},
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "additional"
+    assert flow["step_id"] == "turn_settings"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {}
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "tools_settings"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {}
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {CONF_REASONING_EFFORT: "low"}
     )
@@ -1115,22 +1152,17 @@ async def test_conversation_reconfigure_clears_prompt(
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gpt-5",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "additional"
+    # The persona box renders with the stored prompt as its suggestion;
+    # omitting the key is exactly how HA submits a cleared field.
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "turn_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "tools_settings"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {CONF_REASONING_EFFORT: "low"}
     )

@@ -24,7 +24,6 @@ import probatio
 from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_PROMPT,
-    CONF_RECOMMENDED,
 )
 
 # Tokens the flows supply via description_placeholders are discovered from
@@ -33,16 +32,16 @@ EXTRA_ALLOWED_TOKENS = {"config_entry"}
 
 # The groups each settings step must render as collapsible boxes.
 EXPECTED_SECTIONS = {
-    ("conversation", "init"): {"persona", "headers"},
-    ("conversation", "additional"): {
-        "generation",
-        "context_injection",
-        "voice",
-        "identity_history",
+    ("conversation", "init"): {"persona", "request"},
+    ("conversation", "turn_settings"): {"generation", "context_injection"},
+    ("conversation", "tools_settings"): {
+        "behavioral_tools",
+        "api_tools",
+        "web_search",
+        "web_fetch",
     },
-    ("conversation", "tools"): {"web_search", "web_fetch"},
-    ("ai_task_data", "init"): {"headers"},
-    ("ai_task_data", "additional"): {"generation"},
+    ("ai_task_data", "init"): {"request"},
+    ("ai_task_data", "turn_settings"): {"generation"},
     ("tts", "init"): {"advanced"},
 }
 
@@ -164,12 +163,10 @@ async def test_every_step_serializes_with_its_sections(
             CONF_NAME: "ui-test",
             CONF_CHAT_MODEL: "",
             CONF_PROMPT: "You are a test agent.",
-            CONF_RECOMMENDED: False,
         },
         "ai_task_data": {
             CONF_NAME: "ui-task",
             CONF_CHAT_MODEL: "",
-            CONF_RECOMMENDED: False,
         },
     }
     for subentry_type, payload in first_payloads.items():

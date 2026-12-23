@@ -112,6 +112,21 @@ falls back to a plain text box if the endpoint will not list models at all.
 Repeat per model. Name each endpoint something you will recognise in Assist — the
 subentry title becomes the entity name.
 
+The conversation wizard is four screens, each one kind of decision:
+
+1. **Model Settings** — the wire dialect, the model, the persona, local-intent
+   routing, the output cap, the history window, and one **Request Parameters**
+   box for everything the profile adds to every request (conversation id,
+   headers, body parameters).
+2. **Turn Settings** — sampling (server defaults, or explicit top-p and
+   temperature), and context injection with session exposure.
+3. **Tools Settings** — the tool-loop budget, Home Assistant's own tool
+   surface, behavioral tools, the API-call tool, and the web tools.
+4. **Reasoning Settings** — how much the model thinks, and when.
+
+Nothing is decided for you: "use server defaults" is a real checkbox, and an
+unchecked one sends exactly what you type.
+
 ### Base URL rules
 
 - Only `http` and `https` are accepted; the URL must include a host.
@@ -146,8 +161,18 @@ Values entered as Jinja render per request. The scope depends on the field:
 | --- | --- |
 | Custom headers (entry) | `conversation_id` |
 | Custom headers (every endpoint type) | `conversation_id` where the request carries a conversation — merged over the entry's: same name overrides, empty value drops |
-| Request parameters (conversation endpoint) | none |
+| Request parameters (conversation endpoint) | `session`, `pipeline` when "Expose session data" is on |
 | Request parameters (TTS endpoint) | `voice`, `speed` |
+| Context injection (conversation endpoint) | `device`, `area`, `floor`; plus `session`, `pipeline` when "Expose session data" is on |
+
+With session data exposed, `session` carries the conversation id, the
+authenticated user's id and display name (`None` for voice-satellite requests,
+which carry no user), and the requesting device and satellite. `pipeline`
+carries the assist pipeline run driving the request — its id, name and event
+trail (`run-start`, `stt-start`, …) — or `None` when no pipeline drives it,
+such as typed chat. Identity, speaker attribution and any per-request wire
+values are composed from these in the template; nothing is injected
+automatically.
 
 The TTS variables mean one endpoint can tune each speaker differently instead of
 duplicating the entry for every voice:

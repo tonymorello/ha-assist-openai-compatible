@@ -3,6 +3,39 @@
 Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
+## 0.3.0 — 2026-12-23
+
+- New **Expose session data** toggle on conversation endpoints. When on, the
+  context-injection and request-parameter templates receive `session` (the
+  conversation id, the authenticated user's id and display name, the
+  requesting device and satellite) and `pipeline` (the live assist pipeline
+  run driving the request — its id, name and event trail, found by the
+  conversation id the run carries). The context is passed as it exists and
+  extracted in the template, so any backend shape is the user's to read:
+  which speech-to-text engine served the turn, its audio metadata, or a
+  speaker composed into the prompt. No pipeline (typed chat) or core
+  internals moved means `pipeline` is `None`, never a failed request.
+- **Pass user id** is removed: its automatic wire value (`metadata.user_id`),
+  the per-turn name stamp and the `username` template variable are all
+  replaced by composing turns from `session` in the injection template —
+  one mechanism instead of three hidden ones. Profiles that stored the old
+  toggle keep their exposure (it maps to the new one on read) until saved,
+  and the legacy key leaves storage on that save. **Pass session id** is
+  unchanged: it remains the one-click way to send the conversation id to the
+  server.
+- **The configuration wizard is reorganised into four screens** — Model
+  Settings, Turn Settings, Tools Settings, Reasoning Settings — each holding
+  one kind of decision. Request envelope (conversation id, headers, body
+  parameters) now lives together in one box on the first screen; the Home
+  Assistant tool surface moved to the tools screen, where the tools it
+  enables live; the reasoning vocabulary grew `minimal`, `max` and `ultra`
+  beside the existing levels, passed through verbatim. **Recommended model
+  settings is removed**: generation is explicit now, with a **Use server
+  defaults** checkbox that sends neither top-p nor temperature (and drops
+  stored ones), while an unchecked box sends exactly what you type —
+  including values equal to an API default, because the choice is yours.
+  Profiles that never tuned sampling behave as before: nothing was sent.
+
 ## 0.2.0 — 2026-12-23
 
 - The STT entity's attributes are now the endpoint's response body verbatim:

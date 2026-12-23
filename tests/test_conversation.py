@@ -411,11 +411,13 @@ async def test_model_args(
     ("subentry_options", "expected"),
     [
         # A gateway alias (e.g. LiteLLM) that maps to a reasoning model: the name
-        # says nothing about the model, so default sampling values must not be sent.
+        # says nothing about the model, so unstored sampling values are not sent.
         ({CONF_CHAT_MODEL: "openai-mid"}, {}),
+        # Stored values ride even when they equal the API defaults: the turn
+        # screen's "use server defaults" checkbox decided they are deliberate.
         (
             {CONF_CHAT_MODEL: "openai-mid", CONF_TOP_P: 1.0, CONF_TEMPERATURE: 1.0},
-            {},
+            {"top_p": 1.0, "temperature": 1.0},
         ),
         # Values the user changed are still sent.
         (
@@ -425,7 +427,7 @@ async def test_model_args(
         ({CONF_CHAT_MODEL: "openai-mid", CONF_TEMPERATURE: 0.4}, {"temperature": 0.4}),
     ],
 )
-async def test_sampling_params_only_sent_when_changed(
+async def test_sampling_params_only_sent_when_stored(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_init_component,
@@ -433,7 +435,7 @@ async def test_sampling_params_only_sent_when_changed(
     subentry_options: dict,
     expected: dict,
 ) -> None:
-    """top_p/temperature are omitted unless the user set non-default values."""
+    """top_p/temperature are sent exactly when the profile stores them."""
     subentry = next(
         entry
         for entry in mock_config_entry.subentries.values()

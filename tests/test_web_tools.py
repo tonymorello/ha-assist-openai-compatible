@@ -555,16 +555,14 @@ async def _reach_tools(
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
         {
-            "recommended": False,
             "chat_model": MODEL,
             "prompt": "Hello",
-            "llm_hass_api": ["assist"],
         },
     )
-    assert flow["step_id"] == "additional"
+    assert flow["step_id"] == "turn_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "tools_settings"
     return flow
 
 
@@ -576,7 +574,7 @@ async def test_tools_step_requires_endpoint_when_enabled(
         flow["flow_id"], {CONF_ENABLE_WEB_SEARCH: True}
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "tools_settings"
     assert flow["errors"] == {CONF_WEB_SEARCH_URL: "missing_endpoint"}
 
     flow = await hass.config_entries.subentries.async_configure(
@@ -587,7 +585,7 @@ async def test_tools_step_requires_endpoint_when_enabled(
         },
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.ABORT
 
@@ -628,7 +626,7 @@ async def test_tools_step_off_removes_everything(
         },
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.ABORT
 
@@ -656,5 +654,5 @@ async def test_tools_step_rejects_bad_fetch_body(
         },
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "tools_settings"
     assert flow["errors"] == {CONF_WEB_FETCH_BODY: "invalid_json"}

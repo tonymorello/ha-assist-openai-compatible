@@ -1,6 +1,7 @@
 """Constants for the Assist OpenAI-Compatible integration."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT
@@ -31,7 +32,6 @@ DIALECT_CHAT = "chat"
 CONF_IMAGE_MODEL = "image_model"
 CONF_MAX_TOKENS = "max_tokens"
 CONF_REASONING_EFFORT = "reasoning_effort"
-CONF_RECOMMENDED = "recommended"
 CONF_TEMPERATURE = "temperature"
 # Context injection: render a Jinja template (with device/area/floor/now) and
 # insert it into the request stream just before the final user message.
@@ -73,14 +73,18 @@ CONF_LOCAL_INTENTS_FIRST = "local_intents_first"
 CONF_REASONING_ONLY_FIRST = "reasoning_only_first"
 # Pass the HA conversation id to the provider as metadata.session_id (per-profile).
 CONF_PASS_SESSION_ID = "pass_session_id"
-# Pass the logged-in user's id to the provider as metadata.user_id
-# (per-profile). While on, the user's name is also stamped on each of
-# their turns as a message ``name`` (approach copied from
-# extended_openai_conversation's Attach Username), and the context
-# injection template receives ``username`` (the logged-in user's name,
-# else None). Requests initiated by a voice satellite have no user
-# behind them, so nothing is sent and no tag is added.
-CONF_PASS_USER_ID = "pass_user_id"
+# Exposes the request's session (conversation id, user identity, device and
+# satellite) and the live pipeline context to the profile's template fields.
+# Replaces the removed ``pass_user_id`` toggle, whose display-name machinery
+# (turn tagging, request metadata) was retired in favor of composing turns in
+# the injection template itself.
+CONF_EXPOSE_SESSION_DATA = "expose_session_data"
+# Retired config keys, kept only so a profile still carrying them can be
+# cleaned on its next save. ``pass_user_id`` was replaced by
+# ``expose_session_data``; ``recommended`` (the auto-defaults shortcut) was
+# removed when the wizard grew explicit generation controls.
+_LEGACY_PASS_USER_ID = "pass_user_id"
+_LEGACY_RECOMMENDED = "recommended"
 # Hard cap on tool-loop iterations per request (per-profile; only a value
 # differing from the default is stored). The prompt may ask the model to be
 # frugal with tools; this is the ceiling that does not depend on it listening.
@@ -176,16 +180,26 @@ DEFAULT_STT_PROMPT = (
 # hosted tools, prompt-cache retention) are not part of the shape and were
 # removed with the official lane.
 DEFAULT_REASONING_EFFORT = "default"
-REASONING_EFFORT_OPTIONS = ["default", "off", "low", "medium", "high", "xhigh"]
+# The full vocabulary the OpenAI-compatible surface accepts today. Values are
+# passed through verbatim; a server that does not know one rejects the request
+# visibly rather than us guessing what it meant.
+REASONING_EFFORT_OPTIONS = [
+    "default",
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+]
 
 RECOMMENDED_CONVERSATION_OPTIONS = {
-    CONF_RECOMMENDED: True,
     CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
     CONF_PROMPT: llm.DEFAULT_INSTRUCTIONS_PROMPT,
 }
-RECOMMENDED_AI_TASK_OPTIONS = {
-    CONF_RECOMMENDED: True,
-}
+RECOMMENDED_AI_TASK_OPTIONS: dict[str, Any] = {}
 RECOMMENDED_STT_OPTIONS: dict[str, Any] = {}
 RECOMMENDED_TTS_OPTIONS: dict[str, Any] = {CONF_PROMPT: ""}
 
@@ -199,24 +213,41 @@ RECOMMENDED_TTS_SPEED = 1.0
 # these keys is ever stored — the flow flattens them back to the flat
 # option keys above before saving.
 SECTION_PERSONA = "persona"
-SECTION_HEADERS = "headers"
+# UI-only checkbox on the generation screen: checked means "send no sampling
+# values" and drops stored ones on save, so the server's own defaults answer.
+# The state is derived from the presence of stored temperature/top_p — it is
+# never stored itself, and never reaches options.
+UI_USE_SERVER_DEFAULTS = "use_server_defaults"
 SECTION_ADVANCED = "advanced"
 SECTION_GENERATION = "generation"
 SECTION_CONTEXT_INJECTION = "context_injection"
-SECTION_VOICE = "voice"
-SECTION_IDENTITY_HISTORY = "identity_history"
+SECTION_REQUEST = "request"
+SECTION_BEHAVIORAL_TOOLS = "behavioral_tools"
+SECTION_API_TOOLS = "api_tools"
 SECTION_WEB_SEARCH = "web_search"
 SECTION_WEB_FETCH = "web_fetch"
 SECTION_NAMES = frozenset(
     {
         SECTION_PERSONA,
-        SECTION_HEADERS,
         SECTION_ADVANCED,
         SECTION_GENERATION,
         SECTION_CONTEXT_INJECTION,
-        SECTION_VOICE,
-        SECTION_IDENTITY_HISTORY,
+        SECTION_REQUEST,
+        SECTION_BEHAVIORAL_TOOLS,
+        SECTION_API_TOOLS,
         SECTION_WEB_SEARCH,
         SECTION_WEB_FETCH,
     }
 )
+
+
+def expose_session_enabled(options: Mapping[str, Any]) -> bool:
+    """Whether session and pipeline context ride this profile's templates.
+
+    The removed ``pass_user_id`` toggle maps here: a profile that was
+    exposing its user keeps doing so — now as structured session data —
+    until its form is next saved.
+    """
+    return bool(
+        options.get(CONF_EXPOSE_SESSION_DATA) or options.get(_LEGACY_PASS_USER_ID)
+    )
