@@ -20,7 +20,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
-    SECTION_IDENTITY_HISTORY,
+    SECTION_CONTEXT_INJECTION,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTEXT_INJECTION_TEMPLATE,
     CONF_EXPOSE_SESSION_DATA,
@@ -264,18 +264,18 @@ def test_expose_session_enabled_legacy_mapping() -> None:
     assert expose_session_enabled({CONF_EXPOSE_SESSION_DATA: False}) is False
 
 
-async def _advance_to_identity(hass: HomeAssistant, flow):
+async def _advance_to_turn(hass: HomeAssistant, flow):
     """Walk the wizard (every field defaults) to the step carrying the
-    Identity & history section."""
+    Context injection section — where exposure now lives."""
     while flow["type"] is FlowResultType.FORM:
         keys = [str(k) for k in flow["data_schema"].schema]
-        if SECTION_IDENTITY_HISTORY in keys:
+        if SECTION_CONTEXT_INJECTION in keys:
             return flow
         flow = await hass.config_entries.subentries.async_configure(
             flow["flow_id"], {}
         )
         await hass.async_block_till_done()
-    raise AssertionError("never reached the identity step")
+    raise AssertionError("never reached the turn-settings step")
 
 
 async def _save_identity(
@@ -285,12 +285,12 @@ async def _save_identity(
 ):
     subentry = _conversation_subentry(entry)
     flow = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
-    flow = await _advance_to_identity(hass, flow)
+    flow = await _advance_to_turn(hass, flow)
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], submit
     )
     await hass.async_block_till_done()
-    # Finish the wizard (model/tools steps carry stored defaults).
+    # Finish the wizard (tools/reasoning steps carry stored defaults).
     while result["type"] is FlowResultType.FORM:
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {}
@@ -313,7 +313,7 @@ async def test_saving_drops_the_legacy_key_for_good(
         data={**subentry.data, _LEGACY_PASS_USER_ID: True},
     )
     result = await _save_identity(
-        hass, mock_config_entry, {SECTION_IDENTITY_HISTORY: {CONF_EXPOSE_SESSION_DATA: False}}
+        hass, mock_config_entry, {SECTION_CONTEXT_INJECTION: {CONF_EXPOSE_SESSION_DATA: False}}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -333,7 +333,7 @@ async def test_saving_exposes_and_drops_legacy(
         data={**subentry.data, _LEGACY_PASS_USER_ID: True},
     )
     result = await _save_identity(
-        hass, mock_config_entry, {SECTION_IDENTITY_HISTORY: {CONF_EXPOSE_SESSION_DATA: True}}
+        hass, mock_config_entry, {SECTION_CONTEXT_INJECTION: {CONF_EXPOSE_SESSION_DATA: True}}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"

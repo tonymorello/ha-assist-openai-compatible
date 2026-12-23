@@ -22,7 +22,6 @@ from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
     CONF_CUSTOM_HEADERS,
     CONF_PASS_SESSION_ID,
-    CONF_RECOMMENDED,
     CONF_REASONING_EFFORT,
     CONF_ALWAYS_FOLLOW_UP,
     CONF_ENABLE_FOLLOW_UP,
@@ -31,6 +30,7 @@ from custom_components.ha_assist_openai_compatible.const import (
     TOOL_NAME_STOP_TALKING,
     TOOL_NAME_FOLLOW_UP,
     CONF_REQUEST_PARAMETERS,
+    SECTION_REQUEST,
     DOMAIN,
 )
 
@@ -910,27 +910,17 @@ async def test_tool_toggles_gate_exposure(
     assert TOOL_NAME_FOLLOW_UP not in names
 
 
-async def _reach_additional_step(
-    hass: HomeAssistant, entry: MockConfigEntry
-):
-    """Drive a conversation subentry reconfigure to the additional step.
+async def _reach_init_step(hass: HomeAssistant, entry: MockConfigEntry):
+    """Open the reconfigure wizard on Model Settings — the request envelope
+    (headers, body parameters) lives in that screen's Request box.
 
     HA's label widget became registry-backed in 2026.12, so these fields
     must no longer depend on it: the custom flow is what we assert here.
     """
     subentry = next(iter(entry.subentries.values()))
     flow = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
-    flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gyro-m",
-            CONF_PROMPT: "test prompt",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "additional"
+    assert flow["step_id"] == "init"
     return flow, subentry
 
 
@@ -940,8 +930,8 @@ async def test_request_parameters_field_is_local_editor(
     """The field is a local free-form editor — not a registry selector."""
     from homeassistant.helpers.selector import TemplateSelector
 
-    flow, _ = await _reach_additional_step(hass, mock_config_entry)
-    # The field rides in the context-injection section now — look through it.
+    flow, _ = await _reach_init_step(hass, mock_config_entry)
+    # The field rides in the Request box — field_selector looks through it.
     selector = field_selector(flow["data_schema"].schema, CONF_REQUEST_PARAMETERS)
     assert isinstance(selector, TemplateSelector)
 
@@ -950,17 +940,20 @@ async def test_request_parameters_multiline_persists_and_prefills(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_init_component
 ) -> None:
     """Typed YAML is stored verbatim; reopening shows it back."""
-    flow, subentry = await _reach_additional_step(hass, mock_config_entry)
+    flow, subentry = await _reach_init_step(hass, mock_config_entry)
     typed = 'x: 1\ny: "{{ 1 + 1 }}"\n\n  '
     flow = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
-        {CONF_REQUEST_PARAMETERS: typed},
+        {SECTION_REQUEST: {CONF_REQUEST_PARAMETERS: typed}},
     )
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "tools"
+    assert flow["step_id"] == "turn_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "model"
+    assert flow["step_id"] == "tools_settings"
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "reasoning_settings"
     flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert flow["type"] is FlowResultType.ABORT
 
@@ -970,22 +963,13 @@ async def test_request_parameters_multiline_persists_and_prefills(
     # The update schedules a reload; let it settle before reopening.
     await hass.async_block_till_done()
 
-    # Reopening the same profile shows the YAML back.
+    # Reopening the same profile shows the YAML back on the first screen.
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
     assert flow["type"] is FlowResultType.FORM, flow
-    flow = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gyro-m",
-            CONF_PROMPT: "test prompt",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    # The field rides in the context-injection section now; its marker is
-    # found through the grouping and still carries the stored YAML.
+    # The field rides in the Request box; its marker is found through the
+    # grouping and still carries the stored YAML.
     marker = field_marker(flow["data_schema"].schema, CONF_REQUEST_PARAMETERS)
     assert marker is not None
     assert marker.description == {"suggested_value": 'x: 1\ny: "{{ 1 + 1 }}"'}

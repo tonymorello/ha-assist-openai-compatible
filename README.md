@@ -112,6 +112,21 @@ falls back to a plain text box if the endpoint will not list models at all.
 Repeat per model. Name each endpoint something you will recognise in Assist — the
 subentry title becomes the entity name.
 
+The conversation wizard is four screens, each one kind of decision:
+
+1. **Model Settings** — the wire dialect, the model, the persona, local-intent
+   routing, the output cap, the history window, and one **Request Parameters**
+   box for everything the profile adds to every request (conversation id,
+   headers, body parameters).
+2. **Turn Settings** — sampling (server defaults, or explicit top-p and
+   temperature), and context injection with session exposure.
+3. **Tools Settings** — the tool-loop budget, Home Assistant's own tool
+   surface, behavioral tools, the API-call tool, and the web tools.
+4. **Reasoning Settings** — how much the model thinks, and when.
+
+Nothing is decided for you: "use server defaults" is a real checkbox, and an
+unchecked one sends exactly what you type.
+
 ### Base URL rules
 
 - Only `http` and `https` are accepted; the URL must include a host.

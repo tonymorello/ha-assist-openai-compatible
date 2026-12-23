@@ -66,7 +66,6 @@ from .const import (
     CONF_EXPOSE_SESSION_DATA,
     CONF_REASONING_EFFORT,
     CONF_REASONING_ONLY_FIRST,
-    CONF_RECOMMENDED,
     CONF_REQUEST_PARAMETERS,
     CONF_TEMPERATURE,
     CONF_TOP_P,
@@ -105,19 +104,21 @@ from .const import (
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TOP_P,
     _LEGACY_PASS_USER_ID,
+    _LEGACY_RECOMMENDED,
     expose_session_enabled,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_TTS_SPEED,
     SECTION_ADVANCED,
     SECTION_CONTEXT_INJECTION,
     SECTION_GENERATION,
-    SECTION_HEADERS,
-    SECTION_IDENTITY_HISTORY,
     SECTION_NAMES,
     SECTION_PERSONA,
-    SECTION_VOICE,
+    SECTION_API_TOOLS,
+    SECTION_BEHAVIORAL_TOOLS,
+    SECTION_REQUEST,
     SECTION_WEB_FETCH,
     SECTION_WEB_SEARCH,
+    UI_USE_SERVER_DEFAULTS,
 )
 from .model_list import (
     async_fetch_audio_model_ids,
@@ -575,6 +576,20 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         """Return if this is a new subentry."""
         return self.source == "user"
 
+    @property
+    def _retain_input(self) -> dict[str, Any]:
+        """Fields the user deliberately cleared on this flow instance.
+
+        HA drops empty inputs from user_input, so a cleared field reads like
+        "untouched" and the suggested-value fallback would resurrect its
+        default text on the next render. Recording the clear makes the next
+        render show the emptiness the user left. Lives for the flow only.
+        """
+        retain = getattr(self, "_retained_input", None)
+        if retain is None:
+            retain = self._retained_input = {}
+        return retain
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -583,13 +598,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             self.options = RECOMMENDED_AI_TASK_OPTIONS.copy()
         else:
             self.options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
-        # Start a new endpoint with "recommended" unticked. Ticked (upstream's
-        # default) creates the subentry straight from this first step, which
-        # silently pins a model the flow never showed. Unticked, the next step
-        # asks which model to use -- picked from what the endpoint advertises.
-        # Reconfigure is untouched: it keeps whatever the subentry was saved
-        # with, via async_step_reconfigure.
-        self.options[CONF_RECOMMENDED] = False
         return await self.async_step_init()
 
     async def async_step_reconfigure(
@@ -602,27 +610,20 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage initial options."""
+        """Model settings: endpoint, model, persona, caps, request envelope.
+
+        The wire dialect, the model picker, the persona, the output cap, the
+        history window and everything this profile adds to every request
+        (conversation id, headers, body parameters) answer one question: what
+        leaves Home Assistant, and how much of it. The old "recommended model
+        settings" shortcut is gone — generation is decided explicitly on the
+        next screen, so there is nothing left to shortcut.
+        """
         # abort if entry is not loaded
         if self._get_entry().state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
         options = self.options
-
-        hass_apis: list[SelectOptionDict] = [
-            SelectOptionDict(
-                label=api.name,
-                value=api.id,
-            )
-            for api in llm.async_get_apis(self.hass)
-        ]
-        if suggested_llm_apis := options.get(CONF_LLM_HASS_API):
-            if isinstance(suggested_llm_apis, str):
-                suggested_llm_apis = [suggested_llm_apis]
-            valid_apis = {api.id for api in llm.async_get_apis(self.hass)}
-            options[CONF_LLM_HASS_API] = [
-                api for api in suggested_llm_apis if api in valid_apis
-            ]
 
         step_schema: VolDictType = {}
 
@@ -651,10 +652,33 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             )
         )
 
+        # The model belongs on the first screen. Picking one is the entire
+        # point of adding an endpoint: the dropdown lists what the endpoint
+        # actually serves (or accepts a typed name when it lists nothing).
+        model_ids = await async_fetch_model_ids(self._get_entry().runtime_data)
+        step_schema[
+            vol.Optional(CONF_CHAT_MODEL, default=default_model(model_ids))
+        ] = model_field(model_ids)
+
+        if self._subentry_type == "ai_task_data":
+            # Image generation is opt-in: no default model, the picker lists
+            # what the endpoint actually serves (like TTS does), and the task
+            # only advertises GENERATE_IMAGE once a model is chosen. It sits
+            # beside the chat model because it is a model choice.
+            image_model_ids = await async_fetch_image_model_ids(
+                self._get_entry().runtime_data
+            )
+            step_schema[
+                vol.Optional(
+                    CONF_IMAGE_MODEL, default=options.get(CONF_IMAGE_MODEL)
+                )
+            ] = vol.Any(None, model_field(image_model_ids))
+
         if self._subentry_type == "conversation":
             # Persona is worth reading once, not on every screen: the
-            # instructions and the tool surface ride in a group that opens
-            # only when they already carry stored values.
+            # instructions ride in a group that opens only when they already
+            # carry a stored value. The tool surface moved out of this box to
+            # the tools screen, where the tools it enables live.
             step_schema[vol.Optional(SECTION_PERSONA)] = _section_box(
                 {
                     vol.Optional(
@@ -665,42 +689,72 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                             )
                         },
                     ): TemplateSelector(),
-                    vol.Optional(CONF_LLM_HASS_API): SelectSelector(
-                        SelectSelectorConfig(options=hass_apis, multiple=True)
-                    ),
                 },
                 options,
                 fresh=False,
             )
+            # Local intents first: Home Assistant's own intent pipeline gets
+            # the hop before this profile's model unless turned off. Default
+            # on; a default stores nothing.
+            step_schema[
+                vol.Optional(
+                    CONF_LOCAL_INTENTS_FIRST,
+                    default=options.get(CONF_LOCAL_INTENTS_FIRST, True),
+                )
+            ] = BooleanSelector()
 
-        # The model belongs on the first screen. Picking one is the entire
-        # point of adding an endpoint: the dropdown lists what the endpoint
-        # actually serves (or accepts a typed name when it lists nothing), and
-        # entity.py reads CONF_CHAT_MODEL regardless of the recommended flag,
-        # so a model chosen here takes effect on either path.
-        model_ids = await async_fetch_model_ids(self._get_entry().runtime_data)
+        # The output cap bounds cost on every generation; it reads beside the
+        # model it bounds.
         step_schema[
-            vol.Optional(CONF_CHAT_MODEL, default=default_model(model_ids))
-        ] = model_field(model_ids)
+            vol.Optional(
+                CONF_MAX_TOKENS,
+                default=options.get(CONF_MAX_TOKENS, RECOMMENDED_MAX_TOKENS),
+            )
+        ] = int
 
-        step_schema[
-            vol.Required(CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False))
-        ] = bool
+        if self._subentry_type == "conversation":
+            # History trim: send at most N previous conversation rounds
+            # (tool rounds stay intact, the current request always rides).
+            # Blank = full history; 0 = current round only. The absence of
+            # the key IS the off state, so the field carries no default.
+            step_schema[vol.Optional(CONF_MAX_HISTORY_ROUNDS)] = NumberSelector(
+                NumberSelectorConfig(min=0, max=48, step=1, mode="box")
+            )
 
-        # Headers ride on every request this endpoint makes, whatever its
-        # type: the provider's own live on the entry, this field adds the
-        # profile's overrides. The field hides in a group until the profile
-        # actually sets any.
-        step_schema[vol.Optional(SECTION_HEADERS)] = _section_box(
-            custom_headers_field(), options, fresh=False
+        # Request Parameters: everything this profile adds to every request
+        # the endpoint serves — the conversation id on the wire, the headers
+        # this profile overrides at the provider, the body parameters. One
+        # box because they share one job.
+        request_fields: VolDictType = {}
+        if self._subentry_type == "conversation":
+            request_fields[
+                vol.Optional(
+                    CONF_PASS_SESSION_ID,
+                    default=options.get(CONF_PASS_SESSION_ID, False),
+                )
+            ] = BooleanSelector()
+        request_fields.update(custom_headers_field())
+        request_fields[
+            vol.Optional(
+                CONF_REQUEST_PARAMETERS,
+                description={
+                    "suggested_value": yaml_field_text(
+                        options.get(CONF_REQUEST_PARAMETERS)
+                    )
+                },
+            )
+        ] = TemplateSelector()
+        step_schema[vol.Optional(SECTION_REQUEST)] = _section_box(
+            request_fields, options, fresh=False
         )
 
         errors: dict[str, str] = {}
 
         if user_input is not None:
             user_input = _flatten_section_input(user_input)
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
+
+            if self._is_new and not user_input.get(CONF_NAME):
+                errors[CONF_NAME] = "empty_name"
 
             # Only a Chat Completions profile stores its dialect; the default
             # dialect stores nothing, so created and migrated profiles keep one
@@ -715,84 +769,110 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
 
             # Merge before validating: a step that re-renders after an error
             # suggests from `options`, so an unmerged submit reappears as
-            # defaults -- the rejected model, the typed name, and the prompt
-            # would all vanish. Merging first makes the error path show
-            # exactly what was submitted; the create/update paths below read
-            # user_input directly and are unaffected.
+            # defaults -- the rejected model and the prompt would vanish.
+            # Merging first makes the error path show exactly what was
+            # submitted.
             options.update(user_input)
-            # Clearing all APIs submits no key at all (HA drops empty
-            # multi-selects); the previously stored list must go with it.
-            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
-                options.pop(CONF_LLM_HASS_API)
+
             # HA drops empty optional inputs from user_input, so clearing the
             # persona would otherwise leave the previously stored instructions
             # in place. "Unset stores nothing": remove from options too
             # (options is already merged above).
             if not user_input.get(CONF_PROMPT):
                 options.pop(CONF_PROMPT, None)
+                self._retain_input[CONF_PROMPT] = ""
+            if CONF_IMAGE_MODEL in user_input and not user_input.get(CONF_IMAGE_MODEL):
+                options.pop(CONF_IMAGE_MODEL, None)
             process_custom_headers(user_input, options, errors)
 
+            # Body parameters: a malformed mapping re-shows the form with an
+            # inline error; an empty one stores nothing.
+            if CONF_REQUEST_PARAMETERS in user_input:
+                if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
+                    errors[CONF_REQUEST_PARAMETERS] = error
+                user_input[CONF_REQUEST_PARAMETERS] = yaml_field_text(
+                    user_input[CONF_REQUEST_PARAMETERS]
+                )
+            if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
+                user_input.pop(CONF_REQUEST_PARAMETERS, None)
+                options.pop(CONF_REQUEST_PARAMETERS, None)
+                self._retain_input[CONF_REQUEST_PARAMETERS] = ""
+
+            # Default-on toggle: store only a deliberate opt-out.
+            if user_input.get(CONF_LOCAL_INTENTS_FIRST, True):
+                options.pop(CONF_LOCAL_INTENTS_FIRST, None)
+            # The conversation id toggle rides only when on.
+            if not user_input.get(CONF_PASS_SESSION_ID, False):
+                options.pop(CONF_PASS_SESSION_ID, None)
+            # Trim: int-typed as written — 0 is a real choice and an absent
+            # key is the off state, nothing to drop.
+            if CONF_MAX_HISTORY_ROUNDS in options:
+                options[CONF_MAX_HISTORY_ROUNDS] = int(options[CONF_MAX_HISTORY_ROUNDS])
+
             if not errors:
-                if user_input[CONF_RECOMMENDED]:
-                    if self._is_new:
-                        return self.async_create_entry(
-                            title=user_input.pop(CONF_NAME),
-                            data=user_input,
-                        )
-                    return self.async_update_and_abort(
-                        self._get_entry(),
-                        self._get_reconfigure_subentry(),
-                        data=user_input,
-                    )
+                return await self.async_step_turn_settings()
 
-                return await self.async_step_additional()
-
+        suggested = dict(options)
+        suggested.update(self._retain_input)
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), _section_suggestions(step_schema, options)
+                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
             errors=errors,
         )
 
-    async def async_step_additional(
+    async def async_step_turn_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage additional options."""
+        """Turn settings: sampling and per-request context injection.
+
+        Generation is explicit now. "Use server defaults" is the honest
+        answer to what the endpoint does when we send nothing: checked (the
+        default) sends neither top_p nor temperature and drops any stored
+        ones; unchecked sends exactly what you typed. Nothing guesses on the
+        profile's behalf anymore — the old recommended shortcut stopped
+        applying when this screen grew the checkbox.
+        """
         options = self.options
         errors: dict[str, str] = {}
 
-        # The generation knobs hide in a group: most endpoints never need
-        # them. The unticked-recommended path opens them (fresh=True), and so
-        # does any profile that already tunes them.
-        # CONF_CHAT_MODEL is asked on the init step, so that it is
-        # reachable without unticking "recommended" first.
+        # The checkbox state derives from the presence of stored sampling
+        # values; it is never stored itself, so "server decides" leaves the
+        # profile minimal in exactly the way it reads at request time.
+        server_defaults = not (
+            options.get(CONF_TEMPERATURE) is not None
+            or options.get(CONF_TOP_P) is not None
+        )
+
         step_schema: VolDictType = {
             vol.Optional(SECTION_GENERATION): _section_box(
                 {
                     vol.Optional(
-                        CONF_MAX_TOKENS,
-                        default=RECOMMENDED_MAX_TOKENS,
-                    ): int,
+                        UI_USE_SERVER_DEFAULTS, default=server_defaults
+                    ): BooleanSelector(),
+                    # The typed values keep the API defaults as their
+                    # starting point; they only reach the wire when the
+                    # checkbox is off, and then exactly as written.
                     vol.Optional(
                         CONF_TOP_P,
-                        default=RECOMMENDED_TOP_P,
+                        default=options.get(CONF_TOP_P, RECOMMENDED_TOP_P),
                     ): NumberSelector(NumberSelectorConfig(min=0, max=1, step=0.05)),
                     vol.Optional(
                         CONF_TEMPERATURE,
-                        default=RECOMMENDED_TEMPERATURE,
+                        default=options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE),
                     ): NumberSelector(NumberSelectorConfig(min=0, max=2, step=0.05)),
                 },
                 options,
-                fresh=self._is_new,
+                fresh=False,
             ),
         }
 
         if self._subentry_type == "conversation":
             # Context injection only makes sense for a live agent: the
             # template is rendered per request and inserted just before the
-            # final user message. Request parameters ride the same part of
-            # the request (the body), so they share the group.
+            # final user message. Session exposure belongs here for the same
+            # reason — it is about what this turn's templates can see.
             step_schema[vol.Optional(SECTION_CONTEXT_INJECTION)] = _section_box(
                 {
                     vol.Optional(
@@ -800,8 +880,8 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=list(CONF_CONTENT_INJECTION_ROLES),
-                            mode=SelectSelectorMode.DROPDOWN,
                             translation_key=CONF_CONTENT_INJECTION_METHOD,
+                            mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
                     vol.Optional(
@@ -813,27 +893,120 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                             )
                         },
                     ): TemplateSelector(),
-                    # Custom request parameters: a multiline YAML field — a
-                    # mapping (nested mappings allowed) is far easier to read
-                    # than pair lines, and typed YAML values (numbers, bools)
-                    # survive without template coercion. String values are
-                    # Jinja templates rendered per request and merged into
-                    # the body via extra_body. Stored as the YAML text in the
-                    # profile only — registry labels are global objects,
-                    # unfit here.
                     vol.Optional(
-                        CONF_REQUEST_PARAMETERS,
-                        default="",
-                    ): TemplateSelector(),
+                        CONF_EXPOSE_SESSION_DATA,
+                        # Legacy pass_user_id profiles read as exposed until
+                        # the form is saved again, then the old key is dropped
+                        # for good on the final save.
+                        default=expose_session_enabled(options),
+                    ): BooleanSelector(),
                 },
                 options,
-                fresh=self._is_new,
+                fresh=False,
             )
-            # Voice follow-up controls. The two tool toggles default to
-            # on (matching current deployments); only a deliberate
-            # opt-out is stored. always-follow-up forces the mic open
-            # after every turn regardless of the tool.
-            step_schema[vol.Optional(SECTION_VOICE)] = _section_box(
+
+        if user_input is not None:
+            user_input = _flatten_section_input(user_input)
+
+            def drop(key: str) -> None:
+                user_input.pop(key, None)
+                options.pop(key, None)
+
+            # Sampling: server defaults drop both stored values and what the
+            # form shows; explicit mode stores exactly what was typed, even
+            # values that happen to equal an API default — the choice is the
+            # point.
+            if user_input.get(UI_USE_SERVER_DEFAULTS, True):
+                drop(CONF_TOP_P)
+                drop(CONF_TEMPERATURE)
+            else:
+                options[CONF_TOP_P] = user_input.get(CONF_TOP_P, RECOMMENDED_TOP_P)
+                options[CONF_TEMPERATURE] = user_input.get(
+                    CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE
+                )
+            user_input.pop(UI_USE_SERVER_DEFAULTS, None)
+
+            # "off" means no stored keys -- the read path treats a missing
+            # method as off, so a profile's config only ever records an
+            # injection that is actually on.
+            if user_input.get(CONF_CONTENT_INJECTION_METHOD, "off") == "off":
+                drop(CONF_CONTENT_INJECTION_METHOD)
+                drop(CONF_CONTEXT_INJECTION_TEMPLATE)
+            if not user_input.get(CONF_EXPOSE_SESSION_DATA):
+                drop(CONF_EXPOSE_SESSION_DATA)
+
+            options.update(user_input)
+
+            # HA drops an empty optional template from user_input, so
+            # clearing the injection template would otherwise leave the
+            # previous one stored. The default template is not stored either:
+            # the read path supplies it when the method is on.
+            if not user_input.get(CONF_CONTEXT_INJECTION_TEMPLATE):
+                options.pop(CONF_CONTEXT_INJECTION_TEMPLATE, None)
+                self._retain_input[CONF_CONTEXT_INJECTION_TEMPLATE] = ""
+
+            if not errors:
+                if self._subentry_type == "conversation":
+                    return await self.async_step_tools_settings()
+                return await self.async_step_reasoning_settings()
+
+        suggested = dict(options)
+        suggested.update(self._retain_input)
+        return self.async_show_form(
+            step_id="turn_settings",
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
+            ),
+            errors=errors,
+        )
+
+    async def async_step_tools_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Tools settings: the tool-loop budget, Home Assistant's own tools,
+        the behavioral tools, and the built-in web tools.
+
+        Reached only by conversation profiles. The web tools are off by
+        default and each enabled one requires its endpoint, so a profile
+        records a backend only when it actually uses one. The backends are
+        user-chosen: any search service answering the URL template with a
+        JSON results list, any fetch service answering with readable text.
+        """
+        options = self.options
+        errors: dict[str, str] = {}
+
+        hass_apis: list[SelectOptionDict] = [
+            SelectOptionDict(
+                label=api.name,
+                value=api.id,
+            )
+            for api in llm.async_get_apis(self.hass)
+        ]
+        if suggested_llm_apis := options.get(CONF_LLM_HASS_API):
+            if isinstance(suggested_llm_apis, str):
+                suggested_llm_apis = [suggested_llm_apis]
+            valid_apis = {api.id for api in llm.async_get_apis(self.hass)}
+            options[CONF_LLM_HASS_API] = [
+                api for api in suggested_llm_apis if api in valid_apis
+            ]
+
+        step_schema: VolDictType = {
+            # Hard ceiling on tool-loop iterations per request. The
+            # prompt asks for frugality; this enforces it regardless
+            # of whether the model listens. Only deviations from the
+            # default are stored.
+            vol.Optional(
+                CONF_MAX_TOOL_CALLS,
+                default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
+            ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
+            # Home Assistant's own tool surface: what this agent can touch
+            # natively (device control, the core API, installed skill APIs).
+            # It sits on the tools screen because it is the tools list
+            # itself, not part of the persona.
+            vol.Optional(CONF_LLM_HASS_API): SelectSelector(
+                SelectSelectorConfig(options=hass_apis, multiple=True)
+            ),
+            vol.Optional(SECTION_BEHAVIORAL_TOOLS): _section_box(
                 {
                     vol.Optional(
                         CONF_ENABLE_SILENT_RESPONSES,
@@ -847,151 +1020,27 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         CONF_ALWAYS_FOLLOW_UP,
                         default=options.get(CONF_ALWAYS_FOLLOW_UP, False),
                     ): BooleanSelector(),
-                    # Plain intents go to core's built-in (LLM-free) engine
-                    # first; the model only sees text it cannot match. On by
-                    # default — store only a deliberate opt-out.
-                    vol.Optional(
-                        CONF_LOCAL_INTENTS_FIRST,
-                        default=options.get(CONF_LOCAL_INTENTS_FIRST, True),
-                    ): BooleanSelector(),
                 },
                 options,
                 fresh=self._is_new,
-            )
-            step_schema[vol.Optional(SECTION_IDENTITY_HISTORY)] = _section_box(
+            ),
+            vol.Optional(SECTION_API_TOOLS): _section_box(
                 {
                     vol.Optional(
-                        CONF_PASS_SESSION_ID,
-                        default=options.get(CONF_PASS_SESSION_ID, False),
+                        CONF_ENABLE_CALL_API,
+                        default=options.get(CONF_ENABLE_CALL_API, False),
                     ): BooleanSelector(),
+                    # Private and loopback targets are refused unless the user
+                    # opens this: a general HTTP tool without the guard lets
+                    # the agent probe every service on the LAN.
                     vol.Optional(
-                        CONF_EXPOSE_SESSION_DATA,
-                        # Legacy pass_user_id profiles read as exposed until
-                        # the form is saved again, then the old key is dropped.
-                        default=expose_session_enabled(options),
+                        CONF_ALLOW_INTERNAL_URLS,
+                        default=options.get(CONF_ALLOW_INTERNAL_URLS, False),
                     ): BooleanSelector(),
-                    # History trim: send at most N previous conversation rounds
-                    # (tool rounds stay intact, the current request always
-                    # rides). Blank = full history; 0 = current round only.
-                    # The absence of the key IS the off state, so the field
-                    # carries no default. A plain box — round counts are typed,
-                    # not slid.
-                    vol.Optional(CONF_MAX_HISTORY_ROUNDS): NumberSelector(
-                        NumberSelectorConfig(min=0, max=48, step=1, mode="box")
-                    ),
                 },
                 options,
                 fresh=self._is_new,
-            )
-
-        if user_input is not None:
-            user_input = _flatten_section_input(user_input)
-
-            # Drop unset features so a profile only records what it enables.
-            # Removal must clear the stored options too: on reconfigure
-            # `options` starts from the saved data, so popping only from
-            # user_input leaves the old value in place — a stored cap of 5
-            # would survive a save-back-to-default.
-            def drop(key: str) -> None:
-                user_input.pop(key, None)
-                options.pop(key, None)
-
-            # "off" means no stored keys -- the read path treats a missing
-            # method as off, so a profile's config only ever records an
-            # injection that is actually on.
-            if user_input.get(CONF_CONTENT_INJECTION_METHOD, "off") == "off":
-                drop(CONF_CONTENT_INJECTION_METHOD)
-                drop(CONF_CONTEXT_INJECTION_TEMPLATE)
-            # Drop unset features so a profile only records what it enables:
-            # empty request parameters, and toggles left off. A malformed
-            # mapping re-shows the form with an inline error.
-            if CONF_REQUEST_PARAMETERS in user_input:
-                if error := validate_yaml_field(user_input[CONF_REQUEST_PARAMETERS]):
-                    errors[CONF_REQUEST_PARAMETERS] = error
-                user_input[CONF_REQUEST_PARAMETERS] = yaml_field_text(
-                    user_input[CONF_REQUEST_PARAMETERS]
-                )
-            if not parse_mapping(user_input.get(CONF_REQUEST_PARAMETERS)):
-                drop(CONF_REQUEST_PARAMETERS)
-            if not user_input.get(CONF_PASS_SESSION_ID):
-                drop(CONF_PASS_SESSION_ID)
-            if not user_input.get(CONF_EXPOSE_SESSION_DATA):
-                drop(CONF_EXPOSE_SESSION_DATA)
-            # The replaced toggle must leave for good once this profile is
-            # saved: on read the legacy key keeps exposure on, so leaving it
-            # stored would make "off" unreachable.
-            drop(_LEGACY_PASS_USER_ID)
-            if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
-                drop(CONF_ALWAYS_FOLLOW_UP)
-            # Default-on toggle: store only a deliberate opt-out.
-            if user_input.get(CONF_LOCAL_INTENTS_FIRST, True):
-                drop(CONF_LOCAL_INTENTS_FIRST)
-            # Trim is stored as written — 0 is a real choice (current round
-            # only) and an absent key is the off state, nothing to drop.
-            if CONF_MAX_HISTORY_ROUNDS in user_input:
-                user_input[CONF_MAX_HISTORY_ROUNDS] = int(
-                    user_input[CONF_MAX_HISTORY_ROUNDS]
-                )
-            # Tool toggles default to on: store only an explicit opt-out.
-            if user_input.get(CONF_ENABLE_SILENT_RESPONSES, True):
-                drop(CONF_ENABLE_SILENT_RESPONSES)
-            if user_input.get(CONF_ENABLE_FOLLOW_UP, True):
-                drop(CONF_ENABLE_FOLLOW_UP)
-            options.update(user_input)
-
-            if not errors:
-                if self._subentry_type == "conversation":
-                    return await self.async_step_tools()
-                return await self.async_step_model()
-
-        # Prefill with the stored YAML text (legacy pair lists render as YAML).
-        suggested = dict(options)
-        if suggested.get(CONF_REQUEST_PARAMETERS):
-            suggested[CONF_REQUEST_PARAMETERS] = yaml_prefill(
-                suggested[CONF_REQUEST_PARAMETERS]
-            )
-        return self.async_show_form(
-            step_id="additional",
-            data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
-            errors=errors,
-        )
-
-    async def async_step_tools(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Manage agent tools: the tool-loop budget and the built-in web tools.
-
-        Reached only by conversation profiles. The web tools are off by
-        default and each enabled one requires its endpoint, so a profile
-        records a backend only when it actually uses one. The backends are
-        user-chosen: any search service answering the URL template with a
-        JSON results list, any fetch service answering with readable text.
-        """
-        options = self.options
-        errors: dict[str, str] = {}
-
-        step_schema: VolDictType = {
-            # Hard ceiling on tool-loop iterations per request. The
-            # prompt asks for frugality; this enforces it regardless
-            # of whether the model listens. Only deviations from the
-            # default are stored.
-            vol.Optional(
-                CONF_MAX_TOOL_CALLS,
-                default=options.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS),
-            ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
-            vol.Optional(
-                CONF_ENABLE_CALL_API,
-                default=options.get(CONF_ENABLE_CALL_API, False),
-            ): BooleanSelector(),
-            # Private and loopback targets are refused unless the user
-            # opens this: a general HTTP tool without the guard lets the
-            # agent probe every service on the LAN.
-            vol.Optional(
-                CONF_ALLOW_INTERNAL_URLS,
-                default=options.get(CONF_ALLOW_INTERNAL_URLS, False),
-            ): BooleanSelector(),
             # Each web tool is a box complete in itself: its toggle,
             # endpoint, headers and body. Request templates: {query} /
             # {url} are percent-encoded at call time; without a body the
@@ -1064,10 +1113,11 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             if user_input.get(CONF_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_CALLS) == DEFAULT_MAX_TOOL_CALLS:
                 drop(CONF_MAX_TOOL_CALLS)
 
+            if user_input.get(CONF_LLM_HASS_API) is None:
+                user_input.pop(CONF_LLM_HASS_API, None)
+
             # Off means nothing stored, and an enabled tool must name its
             # endpoint — the read path has no provider to fall back on.
-            if not user_input.get(CONF_ENABLE_CALL_API):
-                drop(CONF_ENABLE_CALL_API)
             if user_input.get(CONF_ENABLE_WEB_SEARCH):
                 url = (user_input.get(CONF_WEB_SEARCH_URL) or "").strip()
                 if not url:
@@ -1102,6 +1152,8 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 drop(CONF_WEB_FETCH_URL)
                 drop(CONF_WEB_FETCH_BODY)
                 drop(CONF_WEB_FETCH_HEADERS)
+            if not user_input.get(CONF_ENABLE_CALL_API):
+                drop(CONF_ENABLE_CALL_API)
             if not user_input.get(CONF_ALLOW_INTERNAL_URLS):
                 drop(CONF_ALLOW_INTERNAL_URLS)
             # Per-tool headers: with the matching tool off there is nothing
@@ -1118,15 +1170,28 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
 
             options.update(user_input)
 
+            # Clearing all APIs submits no key at all (HA drops empty
+            # multi-selects); the previously stored list must go with it.
+            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
+                options.pop(CONF_LLM_HASS_API)
+
+            # Tool toggles default to on: store only an explicit opt-out.
+            if user_input.get(CONF_ENABLE_SILENT_RESPONSES, True):
+                drop(CONF_ENABLE_SILENT_RESPONSES)
+            if user_input.get(CONF_ENABLE_FOLLOW_UP, True):
+                drop(CONF_ENABLE_FOLLOW_UP)
+            if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
+                drop(CONF_ALWAYS_FOLLOW_UP)
+
             if not errors:
-                return await self.async_step_model()
+                return await self.async_step_reasoning_settings()
 
         suggested = dict(options)
         for headers_key in (CONF_WEB_SEARCH_HEADERS, CONF_WEB_FETCH_HEADERS):
             if suggested.get(headers_key):
                 suggested[headers_key] = yaml_prefill(suggested[headers_key])
         return self.async_show_form(
-            step_id="tools",
+            step_id="tools_settings",
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(step_schema), _section_suggestions(step_schema, suggested)
             ),
@@ -1140,15 +1205,17 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             },
         )
 
-    async def async_step_model(
+    async def async_step_reasoning_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage model-specific options.
+        """Reasoning settings: how much the model thinks, and when.
 
         Reasoning effort is the only reasoning knob of the shape, offered for
         any model: gateway aliases hide the real model, so names cannot gate
         it. "default" sends nothing (the server's own default applies); "off"
-        explicitly disables thinking on models that support it.
+        explicitly disables thinking on models that support it. The remaining
+        values pass through verbatim — a server that does not know one
+        rejects the request visibly rather than us guessing what it meant.
         """
         options = self.options
         errors: dict[str, str] = {}
@@ -1203,11 +1270,16 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             if user_input.get(CONF_INCLUDE_PRIOR_THINKING, True):
                 user_input.pop(CONF_INCLUDE_PRIOR_THINKING, None)
                 options.pop(CONF_INCLUDE_PRIOR_THINKING, None)
-            if CONF_IMAGE_MODEL in user_input and not user_input.get(CONF_IMAGE_MODEL):
-                # Image generation stays unconfigured until a model is picked.
-                user_input.pop(CONF_IMAGE_MODEL, None)
 
             options.update(user_input)
+
+            # Retired toggles leave for good on the profile's final save:
+            # pass_user_id (replaced by expose_session_data, mapped on read
+            # until now) and recommended (the auto-defaults shortcut this
+            # wizard replaced with explicit controls).
+            options.pop(_LEGACY_PASS_USER_ID, None)
+            options.pop(_LEGACY_RECOMMENDED, None)
+
             if not errors:
                 if self._is_new:
                     return self.async_create_entry(
@@ -1220,28 +1292,13 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     data=options,
                 )
 
-        if self._subentry_type == "ai_task_data":
-            # Image generation is opt-in: no default model, the picker lists
-            # what the endpoint actually serves (like TTS does), and the
-            # entity only advertises GENERATE_IMAGE when a model is chosen.
-            # Rendered after the merge so a rejected submit re-shows the pick.
-            image_model_ids = await async_fetch_image_model_ids(
-                self._get_entry().runtime_data
-            )
-            step_schema[
-                vol.Optional(
-                    CONF_IMAGE_MODEL, default=options.get(CONF_IMAGE_MODEL)
-                )
-            ] = vol.Any(None, model_field(image_model_ids))
-
         return self.async_show_form(
-            step_id="model",
+            step_id="reasoning_settings",
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(step_schema), options
             ),
             errors=errors,
         )
-
 
 class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
     """Flow for managing STT subentries."""

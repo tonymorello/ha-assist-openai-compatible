@@ -66,56 +66,59 @@
         "user": "Add AI task"
       },
       "step": {
-        "additional": {
-          "data": {
-            "chat_model": "Model"
-          },
-          "title": "Additional settings",
-          "data_description": {},
-          "sections": {
-            "generation": {
-              "name": "Generation parameters",
-              "description": "Sampling parameters sent with each request. Most endpoints need none of these; change them only when one asks for tuning.",
-              "data": {
-                "max_tokens": "Maximum tokens to return in response",
-                "temperature": "Temperature",
-                "top_p": "Top P"
-              },
-              "data_description": {}
-            }
-          }
-        },
         "init": {
+          "title": "Model Settings",
           "data": {
             "api_dialect": "Wire dialect",
             "chat_model": "Model",
-            "name": "Name",
-            "recommended": "Recommended model settings"
+            "image_model": "Model",
+            "name": "Name"
           },
-          "data_description": {},
+          "data_description": {
+            "image_model": "The model used by the AI Task's generate-image action. Leave unset to keep image generation off; the list shows what the endpoint serves."
+          },
           "sections": {
-            "headers": {
-              "name": "HTTP headers",
-              "description": "Extra headers sent with every request this profile makes.",
+            "request": {
+              "name": "Request Parameters",
+              "description": "Everything this profile adds to every request the endpoint serves.",
               "data": {
-                "custom_headers": "Custom HTTP headers"
+                "custom_headers": "HTTP headers",
+                "request_parameters": "Body parameters"
               },
               "data_description": {
-                "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+                "custom_headers": "Headers this endpoint sends with every request this profile makes, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+                "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals), plus session and pipeline when Expose session data is on."
               }
             }
           }
         },
-        "model": {
+        "turn_settings": {
+          "title": "Turn Settings",
+          "data": {},
+          "data_description": {},
+          "sections": {
+            "generation": {
+              "name": "Generation parameters",
+              "description": "Sampling values sent with each request. Server defaults is the usual answer: the endpoint decides. Change these only when one asks for tuning.",
+              "data": {
+                "use_server_defaults": "Use server defaults",
+                "temperature": "Temperature",
+                "top_p": "Top P"
+              },
+              "data_description": {
+                "use_server_defaults": "Send neither top_p nor temperature: the endpoint's own defaults answer, and any stored values are dropped. Turn off to send exactly the values below — including values that happen to equal an API default, because the choice is then yours."
+              }
+            }
+          }
+        },
+        "reasoning_settings": {
+          "title": "Reasoning Settings",
           "data": {
-            "image_model": "Model",
             "reasoning_effort": "Reasoning effort"
           },
           "data_description": {
-            "image_model": "The model used by the AI Task's generate-image action. Leave unset to keep image generation off; the list shows what the endpoint serves.",
             "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it. Levels above the server's vocabulary are the server's problem: it clamps or rejects."
-          },
-          "title": "Model-specific options"
+          }
         }
       }
     },
@@ -130,162 +133,166 @@
         "user": "Add conversation agent"
       },
       "step": {
-        "additional": {
-          "data": {
-            "chat_model": "Model"
-          },
-          "data_description": {},
-          "title": "Additional settings",
-          "sections": {
-            "generation": {
-              "name": "Generation parameters",
-              "description": "Sampling parameters sent with each request. Most endpoints need none of these; change them only when one asks for tuning.",
-              "data": {
-                "max_tokens": "Maximum tokens to return in response",
-                "top_p": "Top P",
-                "temperature": "Temperature"
-              },
-              "data_description": {}
-            },
-            "context_injection": {
-              "name": "Context injection",
-              "description": "A template rendered per request and inserted just before your message, plus custom parameters merged into the request body.",
-              "data": {
-                "content_injection_method": "Inject context as",
-                "context_injection_template": "Context injection template",
-                "request_parameters": "Custom request parameters"
-              },
-              "data_description": {
-                "content_injection_method": "Render the template below and insert the result into the request stream as this role, just before your message. off injects nothing.",
-                "context_injection_template": "Jinja template rendered per request with device, area, floor (the requesting device's registry entries or None) and now(). Defaults to the current date and time.",
-                "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals)."
-              }
-            },
-            "voice": {
-              "name": "Voice behaviour",
-              "description": "Follow-up microphone handling, silent responses, and routing plain commands to the local intent engine first.",
-              "data": {
-                "enable_silent_responses": "Silent responses",
-                "enable_follow_up": "Follow-up",
-                "always_follow_up": "Always follow up",
-                "local_intents_first": "Local intents first"
-              },
-              "data_description": {
-                "enable_silent_responses": "Expose the stop_talking tool so the model can end a turn without speaking (on request, by choice, or when instructed).",
-                "enable_follow_up": "Expose the follow_up tool so the model can keep the microphone open for your reply when its answer does not end in a question.",
-                "always_follow_up": "Force the microphone to reopen after every answer, like Echo devices, instead of relying on answers ending in a question. The model can still close the conversation with stop_talking.",
-                "local_intents_first": "Answer plain commands with Home Assistant's built-in intent engine before calling the model: recognized sentence triggers and intent templates run locally, and only text it cannot match reaches the LLM. Turn off to send every request to the model."
-              }
-            },
-            "identity_history": {
-              "name": "Identity & history",
-              "description": "Expose the request's session to templates, and cap how much conversation history is sent.",
-              "data": {
-                "pass_session_id": "Pass session id",
-                "expose_session_data": "Expose session data",
-                "max_history_rounds": "History rounds to keep"
-              },
-              "data_description": {
-                "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
-                "expose_session_data": "Makes the session behind each request available to the context injection and request parameter templates as the session variable (conversation id, user id and display name, device, satellite), along with the live pipeline context as the pipeline variable (run events, including which speech-to-text engine served the request). Compose turns and wire values from these in your templates. Requests from voice satellites have no user behind them, so their session stays anonymous.",
-                "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
-              }
-            }
-          }
-        },
-        "tools": {
-          "data": {
-            "max_tool_calls": "Tool call limit per request",
-            "enable_call_api": "Call API",
-            "allow_internal_urls": "Allow internal URLs"
-          },
-          "data_description": {
-            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words.",
-            "enable_call_api": "Expose the call_api tool: a general HTTP GET or POST returning the response text. It answers any documented API endpoint; the web tools share the same plumbing.",
-            "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network."
-          },
-          "sections": {
-            "web_search": {
-              "name": "Web search tool",
-              "description": "The search backend the web_search tool queries. Enable the tool, then name its endpoint.",
-              "data": {
-                "enable_web_search": "Web search",
-                "web_search_url": "Search endpoint",
-                "web_search_headers": "Search request headers",
-                "web_search_body": "Search request body"
-              },
-              "data_description": {
-                "enable_web_search": "Expose the web_search tool: queries the search endpoint configured here and returns a short list of title, URL and snippet.",
-                "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON carrying a results array of title/url/content entries, or a data.web array of title/url/description entries.",
-                "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
-                "web_search_body": "Optional JSON object to send as the POST request body; the {query} placeholder is replaced with the query text. Leave empty for plain GET requests."
-              }
-            },
-            "web_fetch": {
-              "name": "Web fetch tool",
-              "description": "The fetch backend the web_fetch tool reads through. Enable the tool, then name its endpoint.",
-              "data": {
-                "enable_web_fetch": "Web fetch",
-                "web_fetch_url": "Fetch endpoint",
-                "web_fetch_headers": "Fetch request headers",
-                "web_fetch_body": "Fetch request body"
-              },
-              "data_description": {
-                "enable_web_fetch": "Expose the web_fetch tool: reads one page through the fetch endpoint configured here as readable text, up to about 8000 characters.",
-                "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body in this box for backends that want a POST.",
-                "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
-                "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests."
-              }
-            }
-          }
-        },
         "init": {
+          "title": "Model Settings",
           "data": {
             "api_dialect": "Wire dialect",
             "chat_model": "Model",
-            "name": "Name",
-            "recommended": "Recommended model settings"
+            "local_intents_first": "Local intents first",
+            "max_history_rounds": "History rounds to keep",
+            "max_tokens": "Maximum tokens to return in response",
+            "name": "Name"
           },
           "data_description": {
             "api_dialect": "Responses is this integration's native wire format. Chat Completions is for endpoints that never serve /v1/responses (llama.cpp-class servers, older vLLM); reasoning replay and image generation require Responses.",
-            "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name."
+            "chat_model": "The model this agent talks to. The list shows what the endpoint advertises; when it advertises nothing, type the model name.",
+            "local_intents_first": "Answer plain commands with Home Assistant's built-in intent engine before calling the model: recognized sentence triggers and intent templates run locally, and only text it cannot match reaches the LLM. Turn off to send every request to the model.",
+            "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round.",
+            "max_tokens": "Hard ceiling on the tokens a single response may return. Bounds cost and runaway answers; leave the recommended value unless the endpoint asks otherwise."
           },
           "sections": {
             "persona": {
-              "name": "Persona & Home Assistant",
-              "description": "Instructions the agent follows and the Home Assistant tools it may call.",
+              "name": "Persona",
+              "description": "Instructions the agent follows.",
               "data": {
-                "prompt": "Instructions",
-                "llm_hass_api": "AI tools"
+                "prompt": "Instructions"
               },
               "data_description": {
                 "prompt": "Instruct how the LLM should respond. This can be a template."
               }
             },
-            "headers": {
-              "name": "HTTP headers",
-              "description": "Extra headers sent with every request this profile makes.",
+            "request": {
+              "name": "Request Parameters",
+              "description": "Everything this profile adds to every request the endpoint serves.",
               "data": {
-                "custom_headers": "Custom HTTP headers"
+                "custom_headers": "HTTP headers",
+                "pass_session_id": "Pass session id",
+                "request_parameters": "Body parameters"
               },
               "data_description": {
-                "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+                "custom_headers": "Headers this endpoint sends with every request this profile makes, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+                "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter below, your value wins for that key.",
+                "request_parameters": "Extra body parameters sent with each request, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the Home Assistant template environment (states, now(), template globals), plus session and pipeline when Expose session data is on."
               }
             }
           }
         },
-        "model": {
+        "turn_settings": {
+          "title": "Turn Settings",
+          "data": {},
+          "data_description": {},
+          "sections": {
+            "generation": {
+              "name": "Generation parameters",
+              "description": "Sampling values sent with each request. Server defaults is the usual answer: the endpoint decides. Change these only when one asks for tuning.",
+              "data": {
+                "temperature": "Temperature",
+                "top_p": "Top P",
+                "use_server_defaults": "Use server defaults"
+              },
+              "data_description": {
+                "use_server_defaults": "Send neither top_p nor temperature: the endpoint's own defaults answer, and any stored values are dropped. Turn off to send exactly the values below — including values that happen to equal an API default, because the choice is then yours."
+              }
+            },
+            "context_injection": {
+              "name": "Context injection",
+              "description": "A template rendered per request and inserted just before your message.",
+              "data": {
+                "content_injection_method": "Inject context as",
+                "context_injection_template": "Context injection template",
+                "expose_session_data": "Expose session data"
+              },
+              "data_description": {
+                "content_injection_method": "Render the template below and insert the result into the request stream as this role, just before your message. off injects nothing.",
+                "context_injection_template": "Jinja template rendered per request with device, area, floor (the requesting device's registry entries or None) and now(). Defaults to the current date and time.",
+                "expose_session_data": "Makes the session behind each request available to the context injection and request parameter templates as the session variable (conversation id, user id and display name, device, satellite), along with the live pipeline context as the pipeline variable (run events, including which speech-to-text engine served the request). Compose turns and wire values from these in your templates. Requests from voice satellites have no user behind them, so their session stays anonymous."
+              }
+            }
+          }
+        },
+        "tools_settings": {
+          "title": "Tools Settings",
           "data": {
-            "reasoning_effort": "Reasoning effort",
-            "reasoning_only_first": "Think only on first turn",
-            "include_prior_thinking": "Replay prior thinking"
+            "llm_hass_api": "Home Assistant",
+            "max_tool_calls": "Tool call limit per request"
           },
           "data_description": {
-            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it. Levels above the server's vocabulary are the server's problem: it clamps or rejects.",
-            "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value.",
-            "include_prior_thinking": "Send earlier turns' thinking back to the server as the assistant message's reasoning_content field. llama.cpp-class Qwen3 builds expect it to continue reasoning; servers that reject the field (e.g. Gemma) should turn this off. Applies only to the Chat Completions dialect."
+            "llm_hass_api": "Home Assistant's own tool surface this agent may touch natively. The list shows the installed APIs - device control, the core assistant API, and any skill APIs. With nothing selected the agent answers from the model alone.",
+            "max_tool_calls": "Hard ceiling on tool-loop rounds per request (1-50). The agent is told this budget in the prompt so it can plan toward it, and the loop stops even if it ignores it — one final tool-free request lets it explain the stop in its own words."
           },
-          "title": "Model-specific options"
+          "sections": {
+            "behavioral_tools": {
+              "name": "Behavioral Tools",
+              "description": "Follow-up microphone handling and silent responses.",
+              "data": {
+                "always_follow_up": "Always follow up",
+                "enable_follow_up": "Follow up",
+                "enable_silent_responses": "Silent responses"
+              },
+              "data_description": {
+                "always_follow_up": "Force the microphone to reopen after every answer, like Echo devices, instead of relying on answers ending in a question. The model can still close the conversation with stop_talking.",
+                "enable_follow_up": "Expose the follow_up tool so the model can keep the microphone open for your reply when its answer does not end in a question.",
+                "enable_silent_responses": "Expose the stop_talking tool so the model can end a turn without speaking (on request, by choice, or when instructed)."
+              }
+            },
+            "api_tools": {
+              "name": "Api Call Tools",
+              "description": "The general HTTP tool and what it is allowed to reach.",
+              "data": {
+                "allow_internal_urls": "Allow internal URLs",
+                "enable_call_api": "Enable call_api tool"
+              },
+              "data_description": {
+                "allow_internal_urls": "Let the web tools reach private and loopback addresses as well. While off, only public addresses are reachable — without this an HTTP tool lets the agent probe every service on the local network.",
+                "enable_call_api": "Expose the call_api tool: a general HTTP GET or POST returning the response text. It answers any documented API endpoint; the web tools share the same plumbing."
+              }
+            },
+            "web_search": {
+              "name": "Web Search Tool",
+              "description": "The search backend the web_search tool queries. Enable the tool, then name its endpoint.",
+              "data": {
+                "enable_web_search": "Enable web_search tool",
+                "web_search_body": "Search request body",
+                "web_search_headers": "Search request headers",
+                "web_search_url": "Search endpoint"
+              },
+              "data_description": {
+                "enable_web_search": "Expose the web_search tool: queries the search endpoint configured here and returns a short list of title, URL and snippet.",
+                "web_search_body": "Optional JSON object to send as the POST request body; the {query} placeholder is replaced with the query text. Leave empty for plain GET requests.",
+                "web_search_headers": "Optional YAML mapping of headers sent only to the search endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
+                "web_search_url": "URL template queried for searches; {query} is replaced with the percent-encoded query text. The service must answer with JSON carrying a results array of title/url/content entries, or a data.web array of title/url/description entries."
+              }
+            },
+            "web_fetch": {
+              "name": "Web Fetch Tool",
+              "description": "The fetch backend the web_fetch tool reads through. Enable the tool, then name its endpoint.",
+              "data": {
+                "enable_web_fetch": "Enable web_fetch tool",
+                "web_fetch_body": "Fetch request body",
+                "web_fetch_headers": "Fetch request headers",
+                "web_fetch_url": "Fetch endpoint"
+              },
+              "data_description": {
+                "enable_web_fetch": "Expose the web_fetch tool: reads one page through the fetch endpoint configured here as readable text, up to about 8000 characters.",
+                "web_fetch_body": "Optional JSON object to send as the POST request body; the {url} placeholder is replaced with the target page URL. Leave empty for plain GET requests.",
+                "web_fetch_headers": "Optional YAML mapping of headers sent only to the fetch endpoint (e.g. Authorization: Bearer *** The model provider's custom headers are deliberately not forwarded to web services.",
+                "web_fetch_url": "URL template for page fetches; {url} is replaced with the percent-encoded target page URL. Works with any converter or text-extraction proxy. Set a request body in this box for backends that want a POST."
+              }
+            }
+          }
+        },
+        "reasoning_settings": {
+          "title": "Reasoning Settings",
+          "data": {
+            "include_prior_thinking": "Replay prior thinking",
+            "reasoning_effort": "Reasoning effort",
+            "reasoning_only_first": "Think only on first turn"
+          },
+          "data_description": {
+            "include_prior_thinking": "Send earlier turns' thinking back to the server as the assistant message's reasoning_content field. llama.cpp-class Qwen3 builds expect it to continue reasoning; servers that reject the field (e.g. Gemma) should turn this off. Applies only to the Chat Completions dialect.",
+            "reasoning_effort": "How much thinking the model should do before answering. Server default sends nothing and lets the endpoint decide; off explicitly disables thinking where the model supports it. Levels above the server's vocabulary are the server's problem: it clamps or rejects.",
+            "reasoning_only_first": "Skip reasoning on follow-up tool-loop requests: only the first request of a turn keeps the configured reasoning effort. Backends that reject disabling it fall back to the configured value."
+          }
         }
       },
       "error": {
@@ -325,7 +332,7 @@
                 "request_parameters": "Custom request parameters"
               },
               "data_description": {
-                "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
+                "custom_headers": "Headers this endpoint sends with every request this profile makes, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace.",
                 "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass extra features the audio endpoint supports. Templates have the Home Assistant template environment (states, now(), template globals)."
               }
             }
@@ -372,7 +379,7 @@
               "data_description": {
                 "request_parameters": "Extra parameters sent in the speech request body, as a YAML mapping. Nested mappings are sent as nested objects; numbers and booleans are sent as written. String values are Jinja templates rendered per request and must be quoted in YAML. Available in templates: the selected voice and speed, plus the Home Assistant template environment (states, now(), template globals) — so one endpoint can tune each speaker differently.",
                 "tts_word_substitutions": "Words replaced before the text reaches the speech model, as a YAML mapping of word to replacement. Matching is case-insensitive and whole-word only; text already inside square brackets is passed through untouched. Replacements apply only to what is sent to the endpoint — the conversation log keeps the original words. Example: Nevaeh: '[N AH0 V EY1 AH0]'",
-                "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+                "custom_headers": "Headers this endpoint sends with every request this profile makes, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
               }
             }
           }
@@ -401,7 +408,7 @@
           },
           "data_description": {
             "chat_model": "The decision model that answers evaluation questions. Only models the endpoint describes as decision-capable are listed.",
-            "custom_headers": "Headers this endpoint sends on every request, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
+            "custom_headers": "Headers this endpoint sends with every request this profile makes, as a YAML mapping - the same shape as the provider's custom headers. A header here overrides the provider header of the same name (HTTP names are case-insensitive); an empty value drops the inherited header. Values render as Jinja templates where a request has a conversation (conversation_id available); a template error sends an empty value for that header. Quote values that contain ': ' or start with a brace."
           }
         }
       }
@@ -432,9 +439,11 @@
         "default": "Server default",
         "high": "High",
         "low": "Low",
+        "max": "Max",
         "medium": "Medium",
         "minimal": "Minimal",
         "off": "Off (disable thinking)",
+        "ultra": "Ultra",
         "xhigh": "XHigh"
       }
     }

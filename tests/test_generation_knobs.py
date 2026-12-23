@@ -6,8 +6,10 @@ dialect, and the generation-complete event.
 
 from unittest.mock import AsyncMock
 
+import pytest
 from homeassistant.components import conversation
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.ha_assist_openai_compatible.const import (
     CONF_API_DIALECT,
@@ -15,8 +17,12 @@ from custom_components.ha_assist_openai_compatible.const import (
     CONF_INCLUDE_PRIOR_THINKING,
     CONF_MAX_HISTORY_ROUNDS,
     CONF_REASONING_ONLY_FIRST,
+    SECTION_PERSONA,
+    CONF_TEMPERATURE,
+    CONF_TOP_P,
     DIALECT_CHAT,
     EVENT_GENERATION_COMPLETE,
+    UI_USE_SERVER_DEFAULTS,
 )
 from custom_components.ha_assist_openai_compatible.entity import (
     _chat_messages_from_input,
@@ -24,7 +30,7 @@ from custom_components.ha_assist_openai_compatible.entity import (
 )
 from pytest_homeassistant.common import MockConfigEntry
 
-from . import create_message_item
+from . import create_message_item, field_marker
 
 MODEL = "gyro-m"
 
@@ -257,11 +263,10 @@ async def test_knobs_round_trip_through_config_flow(
 ) -> None:
     """Explicit knob values survive the flow; defaults and blanks do not.
 
-    The reasoning toggles live on the model step with the effort dropdown;
+    The history trim rides the first screen with the model settings; the
+    reasoning toggles live on the reasoning step with the effort dropdown;
     the replay toggle is only rendered for the Chat dialect that consumes it.
     """
-    from homeassistant.data_entry_flow import FlowResultType
-
     subentry = _conversation_subentry(mock_config_entry)
     flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
@@ -269,24 +274,21 @@ async def test_knobs_round_trip_through_config_flow(
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
         {
-            "prompt": "keep it short",
+            SECTION_PERSONA: {"prompt": "keep it short"},
             CONF_API_DIALECT: DIALECT_CHAT,
-            "recommended": False,
+            CONF_MAX_HISTORY_ROUNDS: 0,
         },
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "additional"
+    assert result["step_id"] == "turn_settings"
 
-    result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {CONF_MAX_HISTORY_ROUNDS: 0}
-    )
+    result = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "tools"
-    result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {}
-    )
+    assert result["step_id"] == "tools_settings"
+
+    result = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "model"
+    assert result["step_id"] == "reasoning_settings"
 
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"],
@@ -307,7 +309,7 @@ async def test_knobs_round_trip_through_config_flow(
         hass, subentry.subentry_id
     )
     result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {"prompt": "keep it short", "recommended": False}
+        flow["flow_id"], {SECTION_PERSONA: {"prompt": "keep it short"}}
     )
     result = await hass.config_entries.subentries.async_configure(
         flow["flow_id"], {}
@@ -316,13 +318,119 @@ async def test_knobs_round_trip_through_config_flow(
         flow["flow_id"], {}
     )
     result = await hass.config_entries.subentries.async_configure(
-        flow["flow_id"], {CONF_REASONING_ONLY_FIRST: False}
+        flow["flow_id"],
+        # The chat dialect renders the replay toggle with its stored opt-out
+        # as the shown default; a real form resubmits what it shows.
+        {CONF_REASONING_ONLY_FIRST: False, CONF_INCLUDE_PRIOR_THINKING: False},
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert CONF_REASONING_ONLY_FIRST not in subentry.data
-    # Untouched fields stay as they were: the stored opt-out of the replay
-    # and the trim.
+    # Fields re-submitted at their stored value stay as they were: the
+    # opt-out of the replay and the trim.
     assert subentry.data[CONF_INCLUDE_PRIOR_THINKING] is False
     assert subentry.data[CONF_MAX_HISTORY_ROUNDS] == 0
+
+
+async def _reach_turn_settings(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    """Drive a conversation reconfigure to the turn-settings screen."""
+    subentry = _conversation_subentry(entry)
+    flow = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    flow = await hass.config_entries.subentries.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "turn_settings"
+    return flow
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{UI_USE_SERVER_DEFAULTS: True}, {}],
+    ids=["checked", "absent"],
+)
+async def test_server_defaults_checkbox_drops_stored_sampling(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    payload: dict,
+) -> None:
+    """Checked (or absent, which reads as checked) drops stored sampling.
+
+    The checkbox itself is never stored; stored top_p/temperature leave
+    options on save so the server's own defaults answer.
+    """
+    subentry = _conversation_subentry(mock_config_entry)
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={CONF_CHAT_MODEL: MODEL, CONF_TOP_P: 0.9, CONF_TEMPERATURE: 0.4},
+    )
+    await hass.async_block_till_done()
+
+    flow = await _reach_turn_settings(hass, mock_config_entry)
+    # Stored sampling values make the checkbox read as unchecked.
+    marker = field_marker(flow["data_schema"].schema, UI_USE_SERVER_DEFAULTS)
+    assert marker is not None
+    assert marker.default() is False
+
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], payload
+    )
+    assert result["step_id"] == "tools_settings"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "reasoning_settings"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    assert CONF_TOP_P not in subentry.data
+    assert CONF_TEMPERATURE not in subentry.data
+    assert UI_USE_SERVER_DEFAULTS not in subentry.data
+
+
+@pytest.mark.parametrize(
+    ("top_p", "temperature"),
+    [(1.0, 1.0), (0.9, 0.4)],
+    ids=["api-default-values", "custom-values"],
+)
+async def test_unchecked_checkbox_stores_typed_values_verbatim(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    top_p: float,
+    temperature: float,
+) -> None:
+    """Unchecked stores exactly what was typed — even values equal to the
+    API defaults: the explicit choice is the point."""
+    subentry = _conversation_subentry(mock_config_entry)
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data={CONF_CHAT_MODEL: MODEL}
+    )
+    await hass.async_block_till_done()
+
+    flow = await _reach_turn_settings(hass, mock_config_entry)
+    # Nothing stored -> the checkbox reads as checked by default.
+    marker = field_marker(flow["data_schema"].schema, UI_USE_SERVER_DEFAULTS)
+    assert marker is not None
+    assert marker.default() is True
+
+    result = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {
+            UI_USE_SERVER_DEFAULTS: False,
+            CONF_TOP_P: top_p,
+            CONF_TEMPERATURE: temperature,
+        },
+    )
+    assert result["step_id"] == "tools_settings"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "reasoning_settings"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    assert subentry.data[CONF_TOP_P] == top_p
+    assert subentry.data[CONF_TEMPERATURE] == temperature
+    assert UI_USE_SERVER_DEFAULTS not in subentry.data

@@ -105,8 +105,6 @@ from .const import (
     DOMAIN,
     LOGGER,
     RECOMMENDED_MAX_TOKENS,
-    RECOMMENDED_TEMPERATURE,
-    RECOMMENDED_TOP_P,
     expose_session_enabled,
 )
 from .tools import FollowUpTool, StopTalkingTool
@@ -1154,16 +1152,17 @@ class OpenAIBaseLLMEntity(Entity):
             not model_args["model"].startswith("gpt-5")
             or model_args.get("reasoning", {}).get("effort") == "none"
         ):
-            # Only send sampling values the user changed. The defaults equal the
-            # API defaults, and reasoning models reject these parameters; behind a
-            # gateway alias (e.g. LiteLLM "openai-mid") the model name cannot tell
-            # us whether the model is one.
-            top_p = options.get(CONF_TOP_P, RECOMMENDED_TOP_P)
-            if top_p != RECOMMENDED_TOP_P:
-                model_args["top_p"] = top_p
-            temperature = options.get(CONF_TEMPERATURE, RECOMMENDED_TEMPERATURE)
-            if temperature != RECOMMENDED_TEMPERATURE:
-                model_args["temperature"] = temperature
+            # Only send sampling values the profile stored. A profile on
+            # server defaults stores nothing and the endpoint's own defaults
+            # answer; an explicit profile sends exactly what it typed, even
+            # a value that happens to equal an API default — the choice is
+            # the point. Reasoning models reject these parameters, and behind
+            # a gateway alias the model name cannot tell us whether a model
+            # is one, so the profile owns that decision.
+            if options.get(CONF_TOP_P) is not None:
+                model_args["top_p"] = options[CONF_TOP_P]
+            if options.get(CONF_TEMPERATURE) is not None:
+                model_args["temperature"] = options[CONF_TEMPERATURE]
 
         # Custom request parameters (per-profile): rendered values merged into
         # the body via extra_body. Unset feature stores nothing and adds no key.

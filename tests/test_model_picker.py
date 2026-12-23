@@ -20,7 +20,6 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.ha_assist_openai_compatible.const import (
     CONF_CHAT_MODEL,
-    CONF_RECOMMENDED,
 )
 
 PROVIDER_MODELS = ["claude-sonnet-4-6", "gpt-4o-mini", "whisper-1"]
@@ -40,12 +39,6 @@ def _field(result: dict, key: str):
     """Return the schema field for key in a shown form."""
     schema = result["data_schema"].schema
     return next(value for marker, value in schema.items() if marker == key)
-
-
-def _marker(result: dict, key: str):
-    """Return the schema marker (which carries the default) for key."""
-    schema = result["data_schema"].schema
-    return next(marker for marker in schema if marker == key)
 
 
 async def _model_step(
@@ -109,19 +102,27 @@ async def test_falls_back_to_free_text_when_provider_lists_nothing(
     assert _field(result, CONF_CHAT_MODEL) is str
 
 
-async def test_new_endpoint_starts_with_recommended_unticked(
+async def test_the_wizard_never_shortcuts_past_the_model(
     hass: HomeAssistant,
     mock_init_component: None,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Ticked, the flow ends on the first step and never asks for a model."""
+    """The first screen asks for the model and the wizard keeps walking:
+    nothing creates a subentry before every screen was shown."""
     with patch(DISCOVERY, return_value=PROVIDER_MODELS):
         result = await hass.config_entries.subentries.async_init(
             (mock_config_entry.entry_id, "conversation"),
             context={"source": config_entries.SOURCE_USER},
         )
+        assert result["type"] is FlowResultType.FORM
+        assert CONF_CHAT_MODEL in [str(k) for k in result["data_schema"].schema]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {CONF_NAME: "Gyro via LiteLLM", CONF_CHAT_MODEL: "gyro-m"},
+        )
 
-    assert _marker(result, CONF_RECOMMENDED).default() is False
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "turn_settings"
 
 
 async def test_a_non_openai_model_name_survives_the_flow(
@@ -142,10 +143,15 @@ async def test_a_non_openai_model_name_survives_the_flow(
             {
                 CONF_NAME: "Sonnet via LiteLLM",
                 CONF_CHAT_MODEL: "claude-sonnet-4-6",
-                CONF_RECOMMENDED: True,
             },
         )
         await hass.async_block_till_done()
+        # Walk the remaining screens on their defaults.
+        while result["type"] is FlowResultType.FORM:
+            result = await hass.config_entries.subentries.async_configure(
+                result["flow_id"], {}
+            )
+            await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Sonnet via LiteLLM"
