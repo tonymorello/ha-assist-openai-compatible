@@ -44,7 +44,13 @@ Each endpoint is one of four types, and each becomes its own Home Assistant enti
   `ha_assist_openai_compatible_generation_complete` event per request (status,
   token usage, time-to-first-token) for observability
 - **AI Task** — for `ai_task.generate_data` / image generation
-- **Speech-to-text** — an STT entity
+- **Speech-to-text** — an STT entity. After each request the entity's attributes
+  are the endpoint's response body, verbatim: every field the endpoint emitted
+  appears at attribute root under the name the endpoint chose, so custom STT
+  metadata reaches templates and automators without adapter code. Fields named
+  after Home Assistant's own entity API (`friendly_name`, `icon`, …) are dropped
+  rather than shadowing the entity — what is published is the endpoint's
+  configuration, and the entity's identity stays the integration's
 - **Text-to-speech** — a TTS entity, with speed control
 
 ## Requirements

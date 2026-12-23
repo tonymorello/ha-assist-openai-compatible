@@ -25,6 +25,21 @@ _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
+# Attribute names Home Assistant owns. An endpoint field with one of these
+# names would shadow the entity's own API, so it is dropped; every other
+# field is published under the name the endpoint chose.
+_RESERVED_ATTRS = frozenset(
+    {
+        "attribution",
+        "device_class",
+        "entity_id",
+        "friendly_name",
+        "icon",
+        "supported_features",
+        "unit_of_measurement",
+    }
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -48,23 +63,35 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
     def __init__(self, config_entry, subentry) -> None:
         """Init the entity."""
         super().__init__(config_entry, subentry)
-        # Last transcription plus the speaker metadata the endpoint merges
-        # into the response body (our adapter's speakerd side-channel).
-        # Written before the SpeechResult returns, so a prompt handling THIS
-        # utterance reads THIS speaker.
-        self._last_text: str | None = None
-        self._last_speaker: str | None = None
-        self._last_confidence: float | None = None
+        # The endpoint's full response body: the declared ``text`` plus any
+        # undeclared fields the endpoint emits (the OpenAI SDK keeps those on
+        # model_extra). Publishing what the endpoint returned is the user's
+        # configuration choice — we neither invent nor filter field names.
+        self._last_response: dict[str, Any] = {}
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the most recent transcription and speaker identity."""
-        return {
-            "text": self._last_text,
-            "speaker": self._last_speaker,
-            "confidence": self._last_confidence,
-        }
+        """The endpoint's last response body, fields at attribute root.
+
+        The contract is one sentence: attributes are the endpoint's response,
+        verbatim. A stock endpoint yields just its text; anything extra an
+        endpoint emits (speaker, confidence, timing, segments) reaches
+        templates and automators under the name the endpoint chose, with no
+        adapter code in between. Names that Home Assistant owns are not
+        shadowed by endpoint fields — they are dropped with a debug log.
+        """
+        attrs: dict[str, Any] = {}
+        for key, value in self._last_response.items():
+            if key in _RESERVED_ATTRS:
+                _LOGGER.debug(
+                    "Ignoring endpoint field %r on %s: reserved by Home Assistant",
+                    key,
+                    self.entity_id,
+                )
+                continue
+            attrs[key] = value
+        return attrs
 
     @property
     @override
@@ -220,8 +247,8 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
         # Profile request parameters (YAML mapping, same contract as the
         # conversation and TTS profiles): merged into the transcription body
         # via extra_body, so attribution-aware audio endpoints can receive
-        # e.g. `style: auto`. Integration-managed fields below win over
-        # stored ones of the same name. A broken template logs and sends
+        # e.g. `text_mode: annotated`. Integration-managed fields below win
+        # over stored ones of the same name. A broken template logs and sends
         # without the parameters rather than failing the utterance.
         try:
             body.update(self._render_request_parameters(options))
@@ -268,12 +295,14 @@ class OpenAISTTEntity(stt.SpeechToTextEntity, OpenAIBaseLLMEntity):
             _LOGGER.exception("Error during STT")
         else:
             if response.text:
-                # The endpoint's speaker side-channel arrives as undeclared
-                # fields in the JSON body; the SDK keeps those on model_extra.
-                extras = response.model_extra or {}
-                self._last_text = response.text
-                self._last_speaker = extras.get("speaker")
-                self._last_confidence = extras.get("confidence")
+                # The endpoint's full body: declared text plus whatever
+                # undeclared fields it emitted (kept on model_extra by the
+                # SDK). We merge verbatim — no field names hardcoded here;
+                # what the endpoint outputs is the user's configuration.
+                self._last_response = {
+                    "text": response.text,
+                    **(response.model_extra or {}),
+                }
                 # Core's internal_async_process_audio_stream_with_progress
                 # writes our state BEFORE calling this method, so the state
                 # machine otherwise always shows the PREVIOUS utterance's

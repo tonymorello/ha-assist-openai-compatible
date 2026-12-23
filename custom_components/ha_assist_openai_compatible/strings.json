@@ -310,15 +310,25 @@
           "data": {
             "chat_model": "Model",
             "name": "[%key:common::config_flow::data::name%]",
-            "prompt": "[%key:common::config_flow::data::prompt%]",
-            "custom_headers": "Custom HTTP headers",
-            "request_parameters": "Custom request parameters"
+            "prompt": "[%key:common::config_flow::data::prompt%]"
           },
           "data_description": {
             "chat_model": "The model to use to transcribe speech.",
-            "prompt": "Use this prompt to improve the quality of the transcripts. Translate to the pipeline language for best results. See the documentation for more details.",
-            "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]",
-            "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass audio-endpoint features such as `style: auto` for speaker-attributed responses. Templates have the Home Assistant template environment (states, now(), template globals)."
+            "prompt": "Extra instructions sent with each transcription request. Leave empty to use Home Assistant's built-in prompt. Use this to improve the quality of the transcripts. Translate to the pipeline language for best results."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced settings",
+              "description": "Request parameters and HTTP headers for the transcription endpoint. Most setups need none of these.",
+              "data": {
+                "custom_headers": "Custom HTTP headers",
+                "request_parameters": "Custom request parameters"
+              },
+              "data_description": {
+                "custom_headers": "[%key:component::ha_assist_openai_compatible::config_subentries::conversation::step::init::sections::headers::data_description::custom_headers%]",
+                "request_parameters": "Extra body parameters sent with each transcription request, as a YAML mapping. Values are sent as written (nested mappings become nested objects); string values are Jinja templates rendered per request and must be quoted in YAML. Use this to pass extra features the audio endpoint supports. Templates have the Home Assistant template environment (states, now(), template globals)."
+              }
+            }
           }
         }
       }

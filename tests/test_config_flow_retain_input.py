@@ -17,6 +17,7 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import section as flow_section
 
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -28,10 +29,17 @@ from custom_components.ha_assist_openai_compatible.const import (
 )
 
 
+def _schema_markers(schema):
+    """Yield every field marker in the shown form, section contents included."""
+    yield from schema
+    for value in schema.values():
+        if isinstance(value, flow_section):
+            yield from value.schema.schema
+
+
 def _suggested(result: dict, key: str):
     """Return the suggested_value rendered for `key` in the shown form."""
-    schema = result["data_schema"].schema
-    marker = next(k for k in schema if k == key)
+    marker = next(m for m in _schema_markers(result["data_schema"].schema) if m == key)
     return (marker.description or {}).get("suggested_value")
 
 

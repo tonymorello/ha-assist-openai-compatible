@@ -124,10 +124,10 @@ async def test_default_cap_stops_the_loop(
     assert len(lines) == 1
     assert lines[0].startswith("You are a voice assistant")
     assert lines[0].endswith(
-        f"Tool budget: you may make at most {MAX_TOOL_ITERATIONS} consecutive "
-        "rounds of tool calls in this request; all tool calls made in one "
-        "reply count as one round. Plan accordingly and give your final "
-        "answer before reaching the limit."
+        f"Tool budget: {MAX_TOOL_ITERATIONS} consecutive rounds of tool "
+        "calls maximum per request; all tool calls issued in one reply count "
+        "as one round. Complete the task and reply to the user within that "
+        "limit."
     )
     # The final request carried no tools: the model cannot call more.
     final_call = mock_create_stream_never_stops.mock_calls[-1][2]
@@ -157,4 +157,6 @@ async def test_profile_cap_overrides_default(
     assert mock_create_stream.call_count == 3
     assert result.response.speech["plain"]["speech"] == FINAL_TEXT
     # The lowered budget is what the model was told.
-    assert "at most 2 consecutive rounds" in budget_lines(mock_create_stream)[0]
+    assert "2 consecutive rounds of tool calls maximum" in budget_lines(
+        mock_create_stream
+    )[0]

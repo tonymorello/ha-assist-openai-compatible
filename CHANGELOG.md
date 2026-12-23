@@ -3,6 +3,37 @@
 Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
+## 0.2.0 — 2026-12-23
+
+- The STT entity's attributes are now the endpoint's response body verbatim:
+  declared `text` plus every undeclared field the endpoint emitted, each at
+  attribute root under the name the endpoint chose. Nothing is filtered,
+  renamed or nested — what the endpoint outputs is the user's configuration
+  choice, and custom metadata reaches templates and automations without
+  adapter code. Fields named after Home Assistant's own entity API
+  (`friendly_name`, `icon`, `device_class`, …) are dropped with a debug log
+  rather than shadowing the entity. The previous hardcoded side-channel names
+  (`speaker`, `confidence`) are no longer special: they appear because the
+  endpoint emits them, and a stock endpoint yields just its text.
+- The tool-budget instruction is phrased as a declarative constraint line
+  instead of a sentence addressed to the model. Chatty instructions came back
+  echoed as assistant content — a live run spoke
+  `[System: You should stop making tool calls and give your final answer.]`
+  before the actual answer, and assistant content is what gets spoken and
+  stored. Declarative limits read as configuration; prose reads as dialogue.
+- The speech-to-text config form groups custom HTTP headers and custom request
+  parameters in a collapsible *Advanced settings* box, the same shape the
+  text-to-speech profile already used: the endpoint-tuning fields stay off the
+  screen until a profile actually carries them, and open when one is being
+  created or already has values.
+- Clearing the STT instructions or a conversation persona now removes the
+  stored value instead of silently re-persisting it. Home Assistant submits an
+  empty optional field as absent, so a field with no explicit removal survives
+  the save — the same cleared-field bug this release fixes elsewhere. The
+  instructions field also no longer re-presents the built-in default on
+  reopen: an empty field now renders empty, and the default is applied at
+  request time as before.
+
 ## 0.1.1 — 2026-12-22
 
 - Voice transcripts carrying diarization speaker tags (`[Tony] dim the lights`) no
