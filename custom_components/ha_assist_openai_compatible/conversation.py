@@ -1,6 +1,7 @@
 """Conversation support for OpenAI."""
 
 import logging
+import re
 from typing import Literal, override
 
 from homeassistant.components import conversation
@@ -29,6 +30,34 @@ _ESCALATE_ERROR_CODES = frozenset(
         IntentResponseErrorCode.FAILED_TO_HANDLE,
     }
 )
+
+# Diarization speaker tag as the STT side-channel merges it into the
+# transcript body: a bracketed name at the start of a line, e.g.
+# "[Tony] dim the lights". Sentence triggers and hassil templates match
+# the whole text, so a tagged line can never match one; the local intent
+# engine must see the untagged utterance instead.
+_SPEAKER_TAG_RE = re.compile(r"^\[[^\]]+\]\s*(.*)$")
+
+
+def _local_intent_text(text: str) -> str:
+    """The transcript to hand the local intent engine.
+
+    Voice transcripts arrive with per-segment speaker tags; the utterance
+    directed at the assistant is the last non-empty tagged segment
+    (earlier ones are ambient speech caught in the capture window, and a
+    trailing empty one carries no request). Untagged text — typed input,
+    or any transcript the tags did not shape — passes through untouched,
+    and so does an all-empty transcript, so we never feed the engine
+    nothing.
+    """
+    segments = [
+        match.group(1).strip()
+        for line in text.splitlines()
+        if (match := _SPEAKER_TAG_RE.match(line))
+    ]
+    if not segments:
+        return text
+    return next((seg for seg in reversed(segments) if seg), text)
 
 
 async def async_setup_entry(
@@ -110,7 +139,7 @@ class OpenAIConversationEntity(
             try:
                 local_result = await conversation.async_converse(
                     self.hass,
-                    user_input.text,
+                    _local_intent_text(user_input.text),
                     chat_log.conversation_id,
                     user_input.context,
                     language=user_input.language,

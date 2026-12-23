@@ -3,6 +3,14 @@
 Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
+## 0.1.1 — 2026-12-22
+
+- Voice transcripts carrying diarization speaker tags (`[Tony] dim the lights`) no
+  longer block sentence triggers and hassil intents: the local-first engine receives
+  the untagged utterance aimed at the assistant (the last non-empty tagged segment),
+  so trigger-sentence automations fire from voice again. The model, chat log, memory
+  and dashboard keep the tagged text; typed input passes through untouched.
+
 ## 0.1.0 — 2026-12-22 (first public release)
 
 First release of the standalone repository: a layer that speaks the OpenAI Responses API

@@ -197,3 +197,80 @@ async def test_greeting_goes_to_the_persona_agent(
 
     assert mock_create_stream.call_count == 1
     assert result.response.speech["plain"]["speech"] == "Hey Tony."
+
+
+async def test_tagged_transcript_answers_locally(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """A diarized voice transcript ("[Tony] …") must still reach the
+    local engine untagged — tagged text can never match a sentence
+    trigger or hassil template, which pushed every voice utterance to
+    the LLM (regression: live 2026-12-22)."""
+    await _setup_local_engine(hass)
+    await _use_model(hass, mock_config_entry)
+
+    result = await conversation.async_converse(
+        hass,
+        "[Tony] turn on kitchen light",
+        None,
+        Context(),
+        language="en",
+        agent_id=mock_config_entry.entry_id,
+    )
+
+    assert mock_create_stream.call_count == 0, mock_create_stream.mock_calls
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert "Turned on" in result.response.speech["plain"]["speech"]
+
+
+async def test_multi_segment_transcript_answers_from_final_segment(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """The final tagged segment is the utterance directed at the
+    assistant; ambient speech caught in the window must not swallow it."""
+    await _setup_local_engine(hass)
+    await _use_model(hass, mock_config_entry)
+
+    result = await conversation.async_converse(
+        hass,
+        "[Unknown] Oh.\n[Tony] turn on kitchen light",
+        None,
+        Context(),
+        language="en",
+        agent_id=mock_config_entry.entry_id,
+    )
+
+    assert mock_create_stream.call_count == 0, mock_create_stream.mock_calls
+    assert result.response.response_type is intent.IntentResponseType.ACTION_DONE
+
+
+def test_local_intent_text_strip_and_passthrough() -> None:
+    """_local_intent_text: untagged text passes through untouched;
+    tags are stripped from the final segment; degenerate cases never
+    feed the engine empty text or eat mid-sentence brackets."""
+    from custom_components.ha_assist_openai_compatible.conversation import (
+        _local_intent_text,
+    )
+
+    assert _local_intent_text("turn on kitchen light") == "turn on kitchen light"
+    assert (
+        _local_intent_text("[Tony] turn on kitchen light") == "turn on kitchen light"
+    )
+    assert (
+        _local_intent_text("[Unknown] Oh.\n[Tony] turn on kitchen light")
+        == "turn on kitchen light"
+    )
+    # Empty final segment: the request lives in the last non-empty one.
+    assert (
+        _local_intent_text("[Tony] dim the lights\n[Unknown] ") == "dim the lights"
+    )
+    # All segments empty: hand over the original, never an empty string.
+    assert _local_intent_text("[Unknown] \n[Tony]") == "[Unknown] \n[Tony]"
+    # Only line-initial tags are tags.
+    assert _local_intent_text("the [brackets] stay") == "the [brackets] stay"
