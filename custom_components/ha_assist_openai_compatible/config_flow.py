@@ -63,7 +63,7 @@ from .const import (
     CONF_MAX_TOKENS,
     CONF_MAX_TOOL_CALLS,
     CONF_PASS_SESSION_ID,
-    CONF_PASS_USER_ID,
+    CONF_EXPOSE_SESSION_DATA,
     CONF_REASONING_EFFORT,
     CONF_REASONING_ONLY_FIRST,
     CONF_RECOMMENDED,
@@ -104,6 +104,8 @@ from .const import (
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TOP_P,
+    _LEGACY_PASS_USER_ID,
+    expose_session_enabled,
     RECOMMENDED_TTS_OPTIONS,
     RECOMMENDED_TTS_SPEED,
     SECTION_ADVANCED,
@@ -863,8 +865,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                         default=options.get(CONF_PASS_SESSION_ID, False),
                     ): BooleanSelector(),
                     vol.Optional(
-                        CONF_PASS_USER_ID,
-                        default=options.get(CONF_PASS_USER_ID, False),
+                        CONF_EXPOSE_SESSION_DATA,
+                        # Legacy pass_user_id profiles read as exposed until
+                        # the form is saved again, then the old key is dropped.
+                        default=expose_session_enabled(options),
                     ): BooleanSelector(),
                     # History trim: send at most N previous conversation rounds
                     # (tool rounds stay intact, the current request always
@@ -911,6 +915,12 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 drop(CONF_REQUEST_PARAMETERS)
             if not user_input.get(CONF_PASS_SESSION_ID):
                 drop(CONF_PASS_SESSION_ID)
+            if not user_input.get(CONF_EXPOSE_SESSION_DATA):
+                drop(CONF_EXPOSE_SESSION_DATA)
+            # The replaced toggle must leave for good once this profile is
+            # saved: on read the legacy key keeps exposure on, so leaving it
+            # stored would make "off" unreachable.
+            drop(_LEGACY_PASS_USER_ID)
             if not user_input.get(CONF_ALWAYS_FOLLOW_UP):
                 drop(CONF_ALWAYS_FOLLOW_UP)
             # Default-on toggle: store only a deliberate opt-out.

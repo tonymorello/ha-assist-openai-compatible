@@ -146,8 +146,18 @@ Values entered as Jinja render per request. The scope depends on the field:
 | --- | --- |
 | Custom headers (entry) | `conversation_id` |
 | Custom headers (every endpoint type) | `conversation_id` where the request carries a conversation — merged over the entry's: same name overrides, empty value drops |
-| Request parameters (conversation endpoint) | none |
+| Request parameters (conversation endpoint) | `session`, `pipeline` when "Expose session data" is on |
 | Request parameters (TTS endpoint) | `voice`, `speed` |
+| Context injection (conversation endpoint) | `device`, `area`, `floor`; plus `session`, `pipeline` when "Expose session data" is on |
+
+With session data exposed, `session` carries the conversation id, the
+authenticated user's id and display name (`None` for voice-satellite requests,
+which carry no user), and the requesting device and satellite. `pipeline`
+carries the assist pipeline run driving the request — its id, name and event
+trail (`run-start`, `stt-start`, …) — or `None` when no pipeline drives it,
+such as typed chat. Identity, speaker attribution and any per-request wire
+values are composed from these in the template; nothing is injected
+automatically.
 
 The TTS variables mean one endpoint can tune each speaker differently instead of
 duplicating the entry for every voice:

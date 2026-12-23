@@ -1,6 +1,7 @@
 """Constants for the Assist OpenAI-Compatible integration."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT
@@ -73,14 +74,16 @@ CONF_LOCAL_INTENTS_FIRST = "local_intents_first"
 CONF_REASONING_ONLY_FIRST = "reasoning_only_first"
 # Pass the HA conversation id to the provider as metadata.session_id (per-profile).
 CONF_PASS_SESSION_ID = "pass_session_id"
-# Pass the logged-in user's id to the provider as metadata.user_id
-# (per-profile). While on, the user's name is also stamped on each of
-# their turns as a message ``name`` (approach copied from
-# extended_openai_conversation's Attach Username), and the context
-# injection template receives ``username`` (the logged-in user's name,
-# else None). Requests initiated by a voice satellite have no user
-# behind them, so nothing is sent and no tag is added.
-CONF_PASS_USER_ID = "pass_user_id"
+# Exposes the request's session (conversation id, user identity, device and
+# satellite) and the live pipeline context to the profile's template fields.
+# Replaces the removed ``pass_user_id`` toggle, whose display-name machinery
+# (turn tagging, request metadata) was retired in favor of composing turns in
+# the injection template itself.
+CONF_EXPOSE_SESSION_DATA = "expose_session_data"
+# Storage key of the removed toggle. Entries that were exposing the user map
+# to ``expose_session_data`` on read, so nothing silently goes anonymous
+# before the profile form is next saved.
+_LEGACY_PASS_USER_ID = "pass_user_id"
 # Hard cap on tool-loop iterations per request (per-profile; only a value
 # differing from the default is stored). The prompt may ask the model to be
 # frugal with tools; this is the ceiling that does not depend on it listening.
@@ -220,3 +223,15 @@ SECTION_NAMES = frozenset(
         SECTION_WEB_FETCH,
     }
 )
+
+
+def expose_session_enabled(options: Mapping[str, Any]) -> bool:
+    """Whether session and pipeline context ride this profile's templates.
+
+    The removed ``pass_user_id`` toggle maps here: a profile that was
+    exposing its user keeps doing so — now as structured session data —
+    until its form is next saved.
+    """
+    return bool(
+        options.get(CONF_EXPOSE_SESSION_DATA) or options.get(_LEGACY_PASS_USER_ID)
+    )

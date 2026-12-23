@@ -179,15 +179,15 @@
             },
             "identity_history": {
               "name": "Identity & history",
-              "description": "Pass session and user identifiers to the provider, and cap how much conversation history is sent.",
+              "description": "Expose the request's session to templates, and cap how much conversation history is sent.",
               "data": {
                 "pass_session_id": "Pass session id",
-                "pass_user_id": "Pass user id",
+                "expose_session_data": "Expose session data",
                 "max_history_rounds": "History rounds to keep"
               },
               "data_description": {
                 "pass_session_id": "Send this conversation's id to the provider as metadata.session_id so it can correlate requests. If you also set a metadata parameter above, your value wins for that key.",
-                "pass_user_id": "Send the id of the logged-in Home Assistant user to the provider as metadata.user_id, stamp each of their turns with that user's name, and expose the name to the context injection template as the username Jinja variable so you decide how the model learns it. Requests from voice satellites have no user behind them, so nothing is sent.",
+                "expose_session_data": "Makes the session behind each request available to the context injection and request parameter templates as the session variable (conversation id, user id and display name, device, satellite), along with the live pipeline context as the pipeline variable (run events, including which speech-to-text engine served the request). Compose turns and wire values from these in your templates. Requests from voice satellites have no user behind them, so their session stays anonymous.",
                 "max_history_rounds": "Send at most this many previous conversation rounds - a round is one user turn with the tool calls and results it produced, kept whole. The current request is always sent and instructions are never trimmed. Leave blank to send the full history, or set 0 to send only the current round."
               }
             }
