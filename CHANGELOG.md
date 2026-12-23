@@ -3,6 +3,15 @@
 Versions match `custom_components/ha_assist_openai_compatible/manifest.json` and the `v*` release
 tags.
 
+## Unreleased
+
+- The tool-budget instruction sent to models is now phrased as a declarative
+  constraint line instead of a sentence addressed to the model. Chatty
+  instructions came back echoed as assistant content — a live run spoke
+  `[System: You should stop making tool calls and give your final answer.]`
+  before the actual answer — and anything in the assistant content is spoken
+  and stored. Declarative limits read as configuration; prose reads as dialogue.
+
 ## 0.1.1 — 2026-12-22
 
 - Voice transcripts carrying diarization speaker tags (`[Tony] dim the lights`) no

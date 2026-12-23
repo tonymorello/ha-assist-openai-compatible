@@ -1178,12 +1178,17 @@ class OpenAIBaseLLMEntity(Entity):
             # message to merge into does it get its own head item; other
             # features (image generation) expect the user's message to stay
             # last in `messages`.
+            # Phrased as a constraint line, not as a sentence addressed to the
+            # model. Observed 2026-12-23: a chattier wording ("Plan accordingly
+            # and give your final answer…") came back echoed as assistant
+            # content — a live run spoke "[System: You should stop making tool
+            # calls and give your final answer.]" to the user before answering.
+            # Declarative limits read as configuration; prose reads as dialogue.
             budget_text = (
-                f"Tool budget: you may make at most {iteration_cap} "
-                "consecutive rounds of tool calls in this request; all tool "
-                "calls made in one reply count as one round. Plan "
-                "accordingly and give your final answer before reaching the "
-                "limit."
+                f"Tool budget: {iteration_cap} consecutive rounds of tool "
+                "calls maximum per request; all tool calls issued in one reply "
+                "count as one round. Complete the task and reply to the user "
+                "within that limit."
             )
             if messages and messages[0].get("role") in ("system", "developer"):
                 system_message = cast(EasyInputMessageParam, messages[0])
